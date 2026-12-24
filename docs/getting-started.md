@@ -11,7 +11,7 @@ git clone https://github.com/Ranzim/ormica.git
 cd ormica
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                            # should report 4xx passed
+pytest                            # should report 995+ passed
 ```
 
 Optional provider extras:

@@ -6,13 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-24
+
+Any brain, one call. Cross-brain tool-calling is now a verified guarantee.
+
 ### Added
 
 - **`make_brain()`** — one call to get a Brain by name or from the environment.
   `make_brain("groq:llama-3.3-70b-versatile")`, `make_brain("openai", model=...)`,
   or `make_brain()` to auto-detect a provider from whatever API key is set
   (falling back to the offline `MockBrain` with a warning). Removes the last
-  friction in switching models. Exported from `ormica.brain`.
+  friction in switching models. Exported from both `ormica.brain` and the
+  top-level `ormica` namespace.
 - **Cross-brain tool-calling conformance suite** — one shared contract that every
   adapter (Claude, OpenAI, Gemini, and the OpenAI-compatible universal adapter)
   must pass: protocol conformance, text round-trip, tool encode, and tool-call
@@ -24,6 +29,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`GPTBrain` docstring** wrongly claimed "no function calling" — it has
   supported `tools=` and tool-call parsing all along, alongside the Claude,
   Gemini, and universal adapters. Corrected the docstring.
+- **Subprocess tests** (`test_benchmarks_smoke`, `test_example_distributed_colony`)
+  failed on editable installs because child processes did not inherit `PYTHONPATH`.
+  Both tests now inject `PYTHONPATH=<project_root>` into the subprocess environment.
 
 ## [0.11.1] — 2026-09-23
 

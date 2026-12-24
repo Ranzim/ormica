@@ -30,7 +30,7 @@
 
 ## Checklist
 
-- [ ] Tests pass locally: `pytest` (310+ tests, ~370ms)
+- [ ] Tests pass locally: `pytest` (995+ tests)
 - [ ] Lint clean: `ruff check .`
 - [ ] Docs updated if API or behaviour changed (`docs/architecture/`, `docs/guides/`, or `docs/reference/`)
 - [ ] If you added a public symbol, it's exported from the module's `__init__.py`

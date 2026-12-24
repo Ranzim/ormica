@@ -179,7 +179,7 @@ pip install -e ".[dev]" && pytest
 
 ## 📚 Docs
 
-[Getting started](./docs/getting-started.md) &nbsp;·&nbsp; [Concepts](./docs/concepts.md) &nbsp;·&nbsp; [Guides](./docs/README.md) &nbsp;·&nbsp; [CLI reference](./docs/reference/cli.md) &nbsp;·&nbsp; [Your First PR](./CONTRIBUTING.md) &nbsp;·&nbsp; [Security](./SECURITY.md)
+[Getting started](./docs/getting-started.md) &nbsp;·&nbsp; [Concepts](./docs/concepts.md) &nbsp;·&nbsp; [Architecture](./docs/architecture/README.md) &nbsp;·&nbsp; [Guides](./docs/README.md) &nbsp;·&nbsp; [CLI reference](./docs/reference/cli.md) &nbsp;·&nbsp; [Your First PR](./CONTRIBUTING.md) &nbsp;·&nbsp; [Security](./SECURITY.md)
 
 ---
 

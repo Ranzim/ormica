@@ -24,7 +24,7 @@ pip install -e ".[dev]"
 Sanity check:
 
 ```bash
-pytest -q              # should say 4xx passed
+pytest -q              # should say 995+ passed
 ormica --help          # should show subcommands: init, run, status, rules, signals, trace, …
 ```
 

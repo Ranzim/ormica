@@ -15,7 +15,7 @@ Quick start:
 Docs: https://github.com/Ranzim/ormica/tree/master/docs
 """
 
-__version__ = "0.11.1"
+__version__ = "0.12.0"
 
 from ormica.agent import Agent, AsyncAgent
 from ormica.artifact import Artifact, ArtifactError, ArtifactType
@@ -25,6 +25,7 @@ from ormica.distributed import DistributedWorker
 from ormica.evolution import EvolutionResult, Genome, evolve
 from ormica.forest import Forest, ForestResult, Vote, majority_vote, unanimous
 from ormica.healing import HealingPolicy
+from ormica.brain import make_brain
 from ormica.learning import StigmergicRouter, route_reward
 from ormica.planner import (
     AsyncPlanner,
@@ -55,6 +56,7 @@ __all__ = [
     "HealingPolicy",
     "Message",
     "Ormica",
+    "make_brain",
     "Plan",
     "PlanError",
     "PlannedStep",

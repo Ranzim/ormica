@@ -6,7 +6,7 @@ Thanks for your interest. This guide is short — read it once, then dive into t
 
 1. **Skim the philosophy** — [`docs/concepts.md`](./docs/concepts.md) (three biological metaphors fused into one framework).
 2. **Read one architecture doc** that matches what you're touching. See [`docs/architecture/README.md`](./docs/architecture/README.md) for the map.
-3. **Run the suite** — `pytest`. 310+ tests, ~400ms. Stays green or your PR isn't ready.
+3. **Run the suite** — `pytest`. 995+ tests. Stays green or your PR isn't ready.
 
 ## Development setup
 
@@ -15,7 +15,7 @@ git clone https://github.com/Ranzim/ormica.git
 cd ormica
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                          # confirm 310+ passed
+pytest                          # confirm 995+ passed
 ```
 
 Optional provider extras (only needed if you're touching the matching adapter):
