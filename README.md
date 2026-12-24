@@ -144,18 +144,33 @@ The closest neighbors are the multi-agent orchestration frameworks. Where they h
 
 ## 🧪 Examples
 
-Runnable and offline by default — no API key needed:
+Runnable and offline by default — no API key needed. Set any provider key to run with a real LLM.
+
+**Start here**
 
 | Example | What it shows |
 |---|---|
-| [`compute_lab`](./examples/compute_lab) | Verified sandbox execution — run code, check the result, retry |
-| [`architect`](./examples/architect) | Specialist design colony — schema-checked output from multiple agents |
-| [`distributed_colony`](./examples/distributed_colony) | Dispatcherless workers across processes — no coordinator, no double execution |
-| [`forest_vote`](./examples/forest_vote) | Multi-colony voting — majority and unanimous strategies |
-| [`live_swarm`](./examples/live_swarm) | The live 3D graph — watch the colony grow in real time |
-| [`learning`](./examples/learning) | A colony that discovers its own specialist over runs |
-| [`learning_strategy`](./examples/learning_strategy) | Learning which tool and decomposition works best per kind |
-| [`saas_helpdesk`](./examples/saas_helpdesk) | A full YAML-defined helpdesk colony end to end |
+| [`solo_founder`](./examples/solo_founder) | A founder runs a full business colony and uses `org.dispatch` to discover the best closer. **The clearest entry point.** |
+| [`compute_lab`](./examples/compute_lab) | Answers verified by running them in the sandbox. Watchable in the live 3D dashboard. |
+| [`architect`](./examples/architect) | A colony of specialists returns a validated, schema-checked software architecture. |
+
+**Domain colonies**
+
+| Example | What it shows |
+|---|---|
+| [`supply_chain`](./examples/supply_chain) | Full order cycle — procurement → warehouse → quality → logistics. `HealingPolicy` retries a flaky delivery. |
+| [`saas_helpdesk`](./examples/saas_helpdesk) | Multi-department helpdesk with per-department rules, tools, and YAML config. |
+| [`custom_industry`](./examples/custom_industry) | The "make it yours" template — manual spawn, `@tool` functions, `Constitution` rule. Copy into your domain. |
+
+**Coordination · Learning · Scale**
+
+| Example | What it shows |
+|---|---|
+| [`distributed_colony`](./examples/distributed_colony) | Many workers drain one shared queue across processes — no dispatcher. |
+| [`forest_vote`](./examples/forest_vote) | Many independent colonies vote. Consensus beats a single noisy sample. |
+| [`live_swarm`](./examples/live_swarm) | A self-growing colony lighting up the live 3D graph in real time. |
+| [`learning`](./examples/learning) | A colony that discovers its own specialist from verified outcomes. |
+| [`learning_strategy`](./examples/learning_strategy) | The same learning applied to tool choice and plan decomposition. |
 
 ---
 
@@ -169,7 +184,7 @@ pip install ormica[universal] # add OpenAI, Ollama, Groq, every OpenAI-compatibl
 pip install ormica[all]       # everything
 ```
 
-Python 3.10 or newer. Over 960 tests, no API keys needed — run in seconds:
+Python 3.10 or newer. Over 1000 tests, no API keys needed — run in seconds:
 
 ```bash
 pip install -e ".[dev]" && pytest
