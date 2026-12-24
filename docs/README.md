@@ -53,6 +53,7 @@ The runtime layer that sits on top of the four pillars:
 
 - [Slack — send messages from your colony](./guides/integrations/slack.md) — incoming webhooks via stdlib, no extra deps.
 - [Email — send mail via SMTP](./guides/integrations/email.md) — Gmail / SES / Postmark / Mailgun.
+- [GitHub — file issues and comment from an agent](./guides/integrations/github.md) — built-in tools via the `gh` CLI, no extra Python dep.
 - [Run fully local with Ollama](./guides/integrations/ollama-local.md) — no API keys, no cloud, same Constitution + traces.
 
 ## 📖 Reference

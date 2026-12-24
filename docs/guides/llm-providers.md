@@ -2,6 +2,46 @@
 
 Ormica works with **15+ LLM providers** through 4 adapter classes plus 5 convenience helpers. This page is the copy-paste catalogue.
 
+## The shortest path — `make_brain()`
+
+`make_brain()` is a one-call factory that removes all provider friction. It is
+exported from both `ormica.brain` and the top-level `ormica` namespace.
+
+```python
+from ormica import make_brain
+
+# Auto-detect: picks the first provider whose API key is set in the environment.
+# Falls back to the offline MockBrain (with a warning) if no key is found.
+brain = make_brain()
+
+# Provider by name
+brain = make_brain("claude")
+brain = make_brain("gemini")
+brain = make_brain("openai")
+brain = make_brain("groq")
+
+# Provider:model shorthand
+brain = make_brain("groq:llama-3.3-70b-versatile")
+brain = make_brain("openai:gpt-4o-mini")
+brain = make_brain("claude:claude-haiku-4-5-20251001")
+
+# Override model or key on any provider
+brain = make_brain("gemini", model="gemini-3.6-flash", api_key="...")
+
+# Offline — no key, no cost, deterministic
+brain = make_brain("mock")
+```
+
+Auto-detect order: `ANTHROPIC_API_KEY` → `OPENAI_API_KEY` → `GEMINI_API_KEY` →
+`GOOGLE_API_KEY` → `GROQ_API_KEY` → `DEEPSEEK_API_KEY` → `OPENROUTER_API_KEY` →
+`TOGETHER_API_KEY`. First key found wins.
+
+> **Use `make_brain()` in examples, scripts, and tests.** It stays correct as
+> you swap providers, works offline without changes, and surfaces missing keys
+> as a clear warning rather than a cryptic import error.
+
+---
+
 ## TL;DR — the recipe matrix
 
 | Provider | Adapter | One-liner |

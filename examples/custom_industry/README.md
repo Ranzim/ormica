@@ -91,6 +91,24 @@ normal). The result lands in `task.result`; failures in `task.error`.
 | `verifier` rule | Your domain acceptance criterion |
 | `memory_db` path | A shared path for multi-process or persistent runs |
 
-The colony learns from outcomes. Add `org.dispatch(...)` calls to route
-repeated tasks through the stigmergic router and watch specialists emerge
-over time (see `examples/learning/`).
+## Next step — make it learn
+
+Once your colony is running, add `org.dispatch()` to route repeated tasks
+through the stigmergic router. The colony reinforces whatever verified and
+came back cheap, and converges on the best agent for each kind of work over
+time — no labels, no training loop.
+
+```python
+# Instead of org.task(...) for repeated work, use dispatch:
+org.dispatch(
+    "Summarise new papers on stigmergy",
+    kind="literature-review",
+    candidates=["literature-review", "synthesis"],
+    brain=brain,
+)
+# Call it repeatedly. The colony learns which agent does it best.
+```
+
+See [`examples/learning/`](../learning/) for the full stigmergic learning
+demo, and [`examples/solo_founder/`](../solo_founder/) to see `dispatch`
+wired into a real business colony.

@@ -89,5 +89,5 @@ Run multiple times to watch the outreach preference sharpen. The database
 also stores the full Thought Trail for every task — inspect it with:
 
 ```bash
-ormica trace <task_id> --config examples/solo_founder/ormica.yaml
+ormica trace <task_id>
 ```
