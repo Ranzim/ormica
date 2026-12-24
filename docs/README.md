@@ -33,6 +33,7 @@ The runtime layer that sits on top of the four pillars:
 
 ## 🛠️ Guides (how do I…?)
 
+- [**How to use Ormica — step-by-step**](./guides/using-ormica.md) — mental model + 6 stages from one agent to a production colony. **Start here if you're a founder or new user.**
 - [**Your First PR**](./guides/your-first-pr.md) — shortest path from "I want to help" to "merged." **Start here if you're contributing.**
 - [**LLM providers**](./guides/llm-providers.md) — every recipe in one place: Claude, Gemini, OpenAI, Ollama (local), OpenRouter, Groq, Together, DeepSeek, vLLM, LM Studio…
 - [Writing a custom colony](./guides/writing-a-colony.md) — Python *or* YAML.
