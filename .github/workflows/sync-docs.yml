@@ -1,0 +1,36 @@
+name: Sync Docs to Website
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'CHANGELOG.md'
+      - 'docs/**'
+      - 'pyproject.toml'
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4
+        with:
+          fetch-depth: 2
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install PyGithub
+
+      - name: Sync docs to ormica-web
+        env:
+          DOCS_DEPLOY_TOKEN: ${{ secrets.DOCS_DEPLOY_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: python scripts/sync_docs_to_web.py
