@@ -57,6 +57,14 @@ class FileBackend:
         return self._store.get(key)
 
     def set(self, entry: Entry) -> None:
+        try:
+            json.dumps(entry.value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"FileBackend: value for key {entry.key!r} must be "
+                f"JSON-serializable, got {type(entry.value).__name__}. "
+                f"Convert it to a dict, list, string, or number before writing."
+            ) from exc
         self._store[entry.key] = entry
         self._flush()
 

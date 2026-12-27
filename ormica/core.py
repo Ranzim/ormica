@@ -682,9 +682,14 @@ class Ormica:
         return result
 
     def _maybe_evaporate(self) -> None:
-        """Drop trails below floor if ``signals_auto_evaporate`` is set.
+        """Drop stale data if ``signals_auto_evaporate`` is set.
 
-        Swallow failures so an evaporate hiccup never masks a successful run.
+        Covers three stores in one pass:
+        - signals.evaporate()       — pheromone trails below floor
+        - learner.evaporate()       — skill trails below floor
+        - memory.prune_expired()    — TTL-expired mycelium entries
+
+        Swallow failures so a cleanup hiccup never masks a successful run.
         """
         if not getattr(self, "signals_auto_evaporate", False):
             return
@@ -697,6 +702,10 @@ class Ormica:
                 self._learner.evaporate()
             except Exception:
                 pass
+        try:
+            self.memory.prune_expired()
+        except Exception:
+            pass
 
     # --- memory ergonomics ---
 

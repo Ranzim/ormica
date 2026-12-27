@@ -83,6 +83,14 @@ class SqliteBackend:
         return _row_to_entry(row) if row is not None else None
 
     def set(self, entry: Entry) -> None:
+        try:
+            value_json = json.dumps(entry.value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"SqliteBackend: value for key {entry.key!r} must be "
+                f"JSON-serializable, got {type(entry.value).__name__}. "
+                f"Convert it to a dict, list, string, or number before writing."
+            ) from exc
         self._conn.execute(
             """
             INSERT INTO entries(key, value, author, written_at, expires_at, meta)
@@ -96,7 +104,7 @@ class SqliteBackend:
             """,
             (
                 entry.key,
-                json.dumps(entry.value),
+                value_json,
                 entry.author,
                 entry.written_at,
                 entry.expires_at,
