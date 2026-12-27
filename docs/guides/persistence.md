@@ -55,6 +55,8 @@ When you swap a backend in, *everything* that goes through `Mycelium` is automat
 | `stigma/*` | Pheromone signals | Stigma layer |
 | `tasks/*` | One record per executed task | Runners |
 | `traces/*` | Full Thought Trail per task | `TraceObserver(store=mem)` |
+| `mailbox/*` | Postbox messages (inbox, threads, read status) | `Postbox` / `Agent.send` |
+| `arbor/tree` | Serialized agent tree snapshot | `org.save_tree()` |
 
 Restart the process, build a fresh `Ormica(memory_db="./acme.db")`, and all of it is there — task history, signal trails, governance audit trail.
 

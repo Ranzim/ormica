@@ -49,6 +49,7 @@ org.resume(brain=ClaudeBrain())
 - `done` tasks are **skipped**.
 - Tasks interrupted mid-flight (`running`) are reset to `pending` and re-run.
 - `failed` tasks are skipped by default; pass `retry_failed=True` to re-run them.
+- `blocked` tasks (never ran — a prerequisite failed in a previous DAG run) are also reset to `pending` when `retry_failed=True`, so the whole failed branch can retry together.
 
 `resume()` accepts the same keyword arguments as `run()` (`max_tasks`,
 `on_task_start`, `on_task_done`).
@@ -63,15 +64,27 @@ for t in org.load_tasks():
     print(t.id, t.status, t.target, "→", t.result)
 ```
 
-## Caveats (prototype scope)
+## Persisting the agent tree
+
+The task queue is always durable. The agent tree can also be checkpointed:
+
+```python
+org.save_tree()     # writes the full node hierarchy to mycelium under "arbor/tree"
+
+# in a fresh process:
+org2 = Ormica("Acme", memory_db="./colony.db")
+org2.load_tree()    # rebuilds the tree in place; emits TREE_RESTORED
+```
+
+After `load_tree()`, observers and dashboards receive a `TREE_RESTORED` event
+with `n_nodes` and `root` so they can re-read the full tree state.
+
+## Caveats
 
 - **Task-level, at-least-once.** Resume re-runs an interrupted task from the
   start — if a task had side effects (sent an email, opened a PR) before the
   crash, those can repeat. Make task side effects idempotent, or gate them
   behind [verification](./verification.md) / [human approvals](./human-approvals.md).
-- **Tree state isn't persisted yet.** The task queue and results are durable;
-  the live agent *tree* (spawned nodes) is still rebuilt from your colony
-  definition. Persisting the tree is a separate follow-up.
 
 ## Pairs well with
 

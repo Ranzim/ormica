@@ -38,6 +38,7 @@ Semantics:
 - Independent tasks run **concurrently**, capped by `concurrency`.
 - Among ready tasks, higher `priority` goes first.
 - A **dependency cycle** raises `ValueError` before anything runs.
+- If a `depends_on` id is **not in the current queue** and not already `done`, a `ValueError` is raised immediately with the dep id and its current status. There are no silent partial runs.
 
 ### A diamond
 
@@ -88,14 +89,20 @@ and re-injects them.
 
 ## Failure blocks the downstream, not the siblings
 
-If a task fails, every task **downstream** of it is skipped (marked `failed`
-with a `"prerequisite … failed"` reason) rather than run against a missing
-input. Independent branches are unaffected and still run.
+If a task fails, every task **downstream** of it is skipped rather than run
+against a missing input. Skipped tasks receive `status="blocked"` and
+`error="blocked: prerequisite <id> failed"` — distinct from `"failed"` (the
+task ran and threw). Independent branches are unaffected and still run.
 
 ```
-a (fails) ─► b   →  b is skipped
-c            →  c runs normally (independent of a)
+a (fails)  →  status: "failed"
+└─► b      →  status: "blocked"   (never ran — prerequisite failed)
+c          →  status: "done"      (independent of a, runs normally)
 ```
+
+The distinction matters for `resume(retry_failed=True)`: it resets both
+`"failed"` and `"blocked"` to `"pending"`, so the whole broken branch retries
+together rather than leaving the downstream stuck.
 
 ## Durability
 

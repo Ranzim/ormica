@@ -76,6 +76,33 @@ Message(sender, recipient, body, subject="", id, in_reply_to=None,
 `sender`/`recipient` are node ids. `read` flips to `True` via `mark_read()` or
 `fetch()`. `meta` is free-form for your own annotations.
 
+## Messages surface in the LLM prompt
+
+When an agent calls `act()` or `act_with_tools()`, the inbox is **drained at
+the top of the call** and prepended to the prompt before the first LLM call.
+The agent reads something like:
+
+```
+You have 2 unread messages:
+
+From: alice  |  Subject: pricing
+Please send me the current pricing table.
+
+From: manager  |  Subject: priority
+Treat the enterprise account first.
+
+---
+
+[your original task prompt]
+```
+
+The receiver sees the sender's **name** (not a hex node id) because `send()`
+stores `meta={"sender_name": node.name}` on every outgoing message.
+
+Messages are marked read the moment they're drained, so they don't repeat on
+verify retries or subsequent calls. If the agent has no inbox, `act()` behaves
+exactly as before — no overhead.
+
 ## Observability
 
 Sending through `agent.send` emits a `message.sent` event (sender, recipient,
