@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import inspect
 import logging
 import warnings
@@ -42,7 +43,19 @@ def _is_async_tool(tool: Tool) -> bool:
     return inspect.iscoroutinefunction(getattr(tool, "fn", None))
 
 
-def _run_tool(tool: Tool, call: ToolCall) -> Message:
+_TOOL_RESULT_TRUNCATION_SUFFIX = " …[truncated, {} more chars]"
+
+
+def _truncate_result(content: str, max_result: int) -> str:
+    if len(content) <= max_result:
+        return content
+    overflow = len(content) - max_result
+    return content[:max_result] + _TOOL_RESULT_TRUNCATION_SUFFIX.format(overflow)
+
+
+def _run_tool(
+    tool: Tool, call: ToolCall, *, timeout: Optional[float], max_result: int
+) -> Message:
     """Execute a tool call (sync) and wrap the result as a tool-role Message."""
     if _is_async_tool(tool):
         return _tool_msg(
@@ -51,13 +64,21 @@ def _run_tool(tool: Tool, call: ToolCall) -> Message:
             "(act_with_tools awaits async tools only on the async path)",
         )
     try:
-        result = tool(**call.arguments)
+        if timeout is not None:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+                result = ex.submit(tool, **call.arguments).result(timeout=timeout)
+        else:
+            result = tool(**call.arguments)
+    except concurrent.futures.TimeoutError:
+        return _tool_msg(call, f"Error: tool {call.name!r} timed out after {timeout}s")
     except Exception as exc:  # noqa: BLE001 — surface to the model
         return _tool_msg(call, f"{type(exc).__name__}: {exc}")
-    return _tool_msg(call, str(result))
+    return _tool_msg(call, _truncate_result(str(result), max_result))
 
 
-async def _run_tool_async(tool: Tool, call: ToolCall) -> Message:
+async def _run_tool_async(
+    tool: Tool, call: ToolCall, *, timeout: Optional[float], max_result: int
+) -> Message:
     """Execute a tool call without blocking the event loop.
 
     Async tool functions are awaited; sync ones run in a worker thread (via
@@ -65,13 +86,17 @@ async def _run_tool_async(tool: Tool, call: ToolCall) -> Message:
     concurrency (the DAG / ``arun`` fan-out).
     """
     try:
-        if _is_async_tool(tool):
-            result = await tool(**call.arguments)          # tool() → coroutine
-        else:
-            result = await asyncio.to_thread(tool, **call.arguments)
+        coro = (
+            tool(**call.arguments)
+            if _is_async_tool(tool)
+            else asyncio.to_thread(tool, **call.arguments)
+        )
+        result = await (asyncio.wait_for(coro, timeout=timeout) if timeout is not None else coro)
+    except asyncio.TimeoutError:
+        return _tool_msg(call, f"Error: tool {call.name!r} timed out after {timeout}s")
     except Exception as exc:  # noqa: BLE001 — surface to the model
         return _tool_msg(call, f"{type(exc).__name__}: {exc}")
-    return _tool_msg(call, str(result))
+    return _tool_msg(call, _truncate_result(str(result), max_result))
 
 
 class _AgentBase:
@@ -91,6 +116,8 @@ class _AgentBase:
         top_n_sensed: int = 5,
         auto_recall: int = 0,
         tool_guard: Optional[Any] = None,
+        tool_timeout: Optional[float] = 30.0,
+        max_tool_result: int = 2000,
     ) -> None:
         self.node = node
         self.brain = brain
@@ -102,6 +129,8 @@ class _AgentBase:
         # tool_guard(call) → None to allow, str to deny (sent back to LLM as
         # tool result so it can course-correct), raise to hard-stop the task.
         self.tool_guard = tool_guard
+        self.tool_timeout = tool_timeout   # seconds; None = no limit
+        self.max_tool_result = max_tool_result  # chars; long results are truncated
         # Stigma sensing — when set, _compose_system injects live trails
         # whose topic starts with any of these prefixes. Explicit kwarg
         # wins; otherwise falls back to node.meta["sense_prefixes"]
@@ -590,6 +619,8 @@ class Agent(_AgentBase):
         max_iterations: int = 8,
         max_verify_attempts: int = 3,
         tool_guard: Optional[Any] = None,
+        tool_timeout: Optional[float] = None,
+        max_tool_result: Optional[int] = None,
     ) -> Response:
         """Multi-turn loop: think → tool_use → execute → think → ... until done.
 
@@ -604,8 +635,10 @@ class Agent(_AgentBase):
         Return ``None`` to allow, a string to deny (sent back to the LLM as the
         tool result so it can course-correct), or raise to hard-stop the task.
         Per-call ``tool_guard`` overrides the one set at construction time.
+        ``tool_timeout`` and ``max_tool_result`` likewise override instance defaults.
         """
-        self._check_budget()
+        _timeout = tool_timeout if tool_timeout is not None else self.tool_timeout
+        _max_result = max_tool_result if max_tool_result is not None else self.max_tool_result
         system = self._compose_system(prompt)
         registry = _tools_by_name(tools)
         history: list[Message] = list(_initial_messages(prompt))
@@ -615,6 +648,7 @@ class Agent(_AgentBase):
 
         try:
             for _ in range(max_iterations):
+                self._check_budget()
                 response = self.brain.think(
                     history, system=system, max_tokens=max_tokens, tools=tools
                 )
@@ -665,7 +699,7 @@ class Agent(_AgentBase):
                             )
                         )
                         continue
-                    history.append(_run_tool(tool, call))
+                    history.append(_run_tool(tool, call, timeout=_timeout, max_result=_max_result))
         except Exception:
             self.node.state = NodeState.FAILED
             raise
@@ -746,9 +780,12 @@ class AsyncAgent(_AgentBase):
         max_iterations: int = 8,
         max_verify_attempts: int = 3,
         tool_guard: Optional[Any] = None,
+        tool_timeout: Optional[float] = None,
+        max_tool_result: Optional[int] = None,
     ) -> Response:
         """Async multi-turn tool loop. See :meth:`Agent.act_with_tools`."""
-        self._check_budget()
+        _timeout = tool_timeout if tool_timeout is not None else self.tool_timeout
+        _max_result = max_tool_result if max_tool_result is not None else self.max_tool_result
         system = self._compose_system(prompt)
         registry = _tools_by_name(tools)
         history: list[Message] = list(_initial_messages(prompt))
@@ -758,6 +795,7 @@ class AsyncAgent(_AgentBase):
 
         try:
             for _ in range(max_iterations):
+                self._check_budget()
                 response = await self.brain.think(
                     history, system=system, max_tokens=max_tokens, tools=tools
                 )
@@ -807,7 +845,7 @@ class AsyncAgent(_AgentBase):
                             )
                         )
                         continue
-                    history.append(await _run_tool_async(tool, call))
+                    history.append(await _run_tool_async(tool, call, timeout=_timeout, max_result=_max_result))
         except Exception:
             self.node.state = NodeState.FAILED
             raise
