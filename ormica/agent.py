@@ -90,6 +90,7 @@ class _AgentBase:
         sense_prefixes: tuple = (),
         top_n_sensed: int = 5,
         auto_recall: int = 0,
+        tool_guard: Optional[Any] = None,
     ) -> None:
         self.node = node
         self.brain = brain
@@ -98,6 +99,9 @@ class _AgentBase:
         self.system_prompt = system_prompt
         self.budget = budget
         self.constitution = constitution
+        # tool_guard(call) → None to allow, str to deny (sent back to LLM as
+        # tool result so it can course-correct), raise to hard-stop the task.
+        self.tool_guard = tool_guard
         # Stigma sensing — when set, _compose_system injects live trails
         # whose topic starts with any of these prefixes. Explicit kwarg
         # wins; otherwise falls back to node.meta["sense_prefixes"]
@@ -577,6 +581,7 @@ class Agent(_AgentBase):
         max_tokens: int = 1024,
         max_iterations: int = 8,
         max_verify_attempts: int = 3,
+        tool_guard: Optional[Any] = None,
     ) -> Response:
         """Multi-turn loop: think → tool_use → execute → think → ... until done.
 
@@ -586,6 +591,11 @@ class Agent(_AgentBase):
         up to ``max_verify_attempts``, then raises :class:`VerificationFailed`.
         Raises :class:`ToolLoopExceeded` if the model keeps requesting tools
         past ``max_iterations``.
+
+        ``tool_guard(call) -> str | None`` — called before every tool execution.
+        Return ``None`` to allow, a string to deny (sent back to the LLM as the
+        tool result so it can course-correct), or raise to hard-stop the task.
+        Per-call ``tool_guard`` overrides the one set at construction time.
         """
         self._check_budget()
         system = self._compose_system(prompt)
@@ -628,7 +638,15 @@ class Agent(_AgentBase):
                     )
                 )
                 # Execute each call and append a tool-role result.
+                _guard = tool_guard if tool_guard is not None else self.tool_guard
                 for call in response.tool_calls:
+                    if _guard is not None:
+                        denial = _guard(call)
+                        if denial is not None:
+                            history.append(
+                                Message(role="tool", content=denial, tool_call_id=call.id)
+                            )
+                            continue
                     tool = registry.get(call.name)
                     if tool is None:
                         history.append(
@@ -719,6 +737,7 @@ class AsyncAgent(_AgentBase):
         max_tokens: int = 1024,
         max_iterations: int = 8,
         max_verify_attempts: int = 3,
+        tool_guard: Optional[Any] = None,
     ) -> Response:
         """Async multi-turn tool loop. See :meth:`Agent.act_with_tools`."""
         self._check_budget()
@@ -760,7 +779,16 @@ class AsyncAgent(_AgentBase):
                         tool_calls=tuple(response.tool_calls),
                     )
                 )
+                _guard = tool_guard if tool_guard is not None else self.tool_guard
                 for call in response.tool_calls:
+                    if _guard is not None:
+                        result = _guard(call)
+                        denial = await result if inspect.isawaitable(result) else result
+                        if denial is not None:
+                            history.append(
+                                Message(role="tool", content=denial, tool_call_id=call.id)
+                            )
+                            continue
                     tool = registry.get(call.name)
                     if tool is None:
                         history.append(
