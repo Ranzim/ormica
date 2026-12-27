@@ -262,7 +262,7 @@ def trace_detail(org, task_id: str) -> str:
 
 def learning_page(org) -> str:
     """What the colony has learned: the specialist it now prefers per task kind."""
-    trails = [s for s in org.signals.trails() if s.topic.startswith("route:")]
+    trails = org.learner.trails()
     by_kind: dict = {}
     for s in trails:
         parts = s.topic.split(":", 2)

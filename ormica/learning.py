@@ -23,16 +23,35 @@ from __future__ import annotations
 
 import math
 import random
-from typing import Any, Optional
+from typing import Any, Callable, Optional
+
+
+def _make_skill_stigma(mycelium, *, half_life: float) -> Any:
+    """Create a Stigma-like object that stores under 'skill/' instead of 'stigma/'.
+
+    Using a separate key prefix keeps skill trails safe from the main colony's
+    evaporate() calls, which only touch entries under 'stigma/'.
+    """
+    from ormica.stigma import Stigma
+
+    class _SkillStigma(Stigma):
+        KEY_PREFIX = "skill/"
+
+    return _SkillStigma(mycelium, half_life=half_life, floor=0.0001)
 
 
 class StigmergicRouter:
     """Learns which candidate handles a *kind* of task best, from outcomes.
 
-    Backed by a :class:`~ormica.stigma.Stigma` field. ``select`` samples a
-    candidate weighted by its learned pheromone (with exploration so nothing is
-    ruled out prematurely); ``reinforce`` rewards the choice that worked. Because
-    the field decays, stale winners fade and the colony re-explores.
+    Routing knowledge is kept in a separate long-lived pheromone store (default
+    half-life 7 days) so it survives across LLM task durations and restarts.
+    Selection balances learned skill against current task load:
+
+        score = (1 + min(skill, 5)) / (1 + load)
+
+    The highest scorer wins (via softmax so equal-skill candidates are sampled
+    uniformly); ``reinforce`` rewards successful choices. Because trails decay,
+    stale winners fade and the colony re-explores.
     """
 
     def __init__(
@@ -44,48 +63,72 @@ class StigmergicRouter:
         epsilon: float = 0.05,
         max_strength: float = 4.0,
         prefix: str = "route",
+        skill_half_life: float = 604800.0,   # 7 days — survives restarts, long enough for LLM workloads
+        load_fn: Optional[Callable[[str], int]] = None,
     ) -> None:
         if temperature <= 0:
             raise ValueError("temperature must be > 0")
         if not (0.0 <= epsilon < 1.0):
             raise ValueError("epsilon must be in [0, 1)")
-        self.signals = signals
+        self.signals = signals        # kept for backward-compat
         self.temperature = temperature
-        self.explore = explore     # baseline weight so untried options still get picked
-        # epsilon-random floor: this fraction of picks are uniformly random, which
-        # guarantees every option keeps being sampled so the router can never
-        # hard-lock onto an early winner. The best option therefore keeps getting
-        # tried and its trail keeps being reinforced.
+        self.explore = explore        # kept for backward-compat; score formula supersedes it
         self.epsilon = epsilon
-        # MMAS-style ceiling: cap the trail strength used in selection so no
-        # option can run away and starve the rest. This keeps exploration alive
-        # and prevents locking onto whatever happened to be tried first. Set to
-        # 0 to disable (pure, unbounded cumulative stigmergy).
         self.max_strength = max_strength
         self.prefix = prefix
+        self.load_fn = load_fn
+
+        # Build a separate long-lived skill Stigma sharing the same mycelium backend.
+        # "skill/" prefix keeps it safe from the main Stigma's evaporate() calls.
+        if hasattr(signals, "mycelium"):
+            self._skill_stigma = _make_skill_stigma(
+                signals.mycelium, half_life=skill_half_life
+            )
+        else:
+            # Fallback for mocks or non-standard signals: use them directly.
+            self._skill_stigma = signals
 
     def _key(self, kind: str, candidate: str) -> str:
         return f"{self.prefix}:{kind}:{candidate}"
 
+    def _get_load(self, candidate: str) -> int:
+        if self.load_fn is None:
+            return 0
+        try:
+            return int(self.load_fn(candidate))
+        except Exception:
+            return 0
+
     def preferences(self, kind: str, candidates: list[str]) -> dict[str, float]:
-        """Current learned strength for each candidate (decay-adjusted)."""
+        """Current learned skill strength for each candidate (decay-adjusted)."""
         out: dict[str, float] = {}
         for c in candidates:
-            sig = self.signals.sense(self._key(kind, c))
+            sig = self._skill_stigma.sense(self._key(kind, c))
             out[c] = sig.strength if sig is not None else 0.0
         return out
 
     def select(self, kind: str, candidates: list[str], *, rng: Optional[random.Random] = None) -> str:
-        """Pick a candidate, softmax-weighted by learned strength + exploration."""
+        """Pick a candidate weighted by score = (1 + min(skill, 5)) / (1 + load).
+
+        Equal-score candidates are sampled uniformly (softmax over scores preserves
+        exploration when nothing is learned yet). ``epsilon`` guarantees a minimum
+        floor of random exploration so no agent is ever permanently starved.
+        """
         if not candidates:
             raise ValueError("need at least one candidate")
         r = rng or random
         if self.epsilon and r.random() < self.epsilon:
-            return r.choice(candidates)          # forced exploration, no lock-in
+            return r.choice(candidates)
+
         strengths = self.preferences(kind, candidates)
         cap = self.max_strength or float("inf")
-        logits = [(min(strengths[c], cap) + self.explore) / self.temperature for c in candidates]
-        hi = max(logits)                                   # subtract max for numerical stability
+        scores = {
+            c: (1.0 + min(strengths[c], cap)) / (1.0 + self._get_load(c))
+            for c in candidates
+        }
+        # softmax over scores: equal scores → uniform; high scores → dominant
+        logits = [scores[c] / self.temperature for c in candidates]
+        hi = max(logits)
         weights = [math.exp(x - hi) for x in logits]
         total = sum(weights)
         pick = r.random() * total
@@ -101,13 +144,33 @@ class StigmergicRouter:
         prefs = self.preferences(kind, candidates)
         return max(candidates, key=lambda c: prefs[c])
 
+    def trails(self) -> list:
+        """All learned skill trails for this router, strongest first.
+
+        Returns Signal objects whose topics match this router's prefix
+        (default ``route:``). Used by the dashboard learning view.
+        """
+        return [
+            s for s in self._skill_stigma.trails()
+            if s.topic.startswith(f"{self.prefix}:")
+        ]
+
     def reinforce(self, kind: str, candidate: str, reward: float) -> None:
         """Lay pheromone on ``candidate`` for ``kind`` proportional to ``reward``.
 
         Reward <= 0 lays nothing, so a bad choice simply lets its trail decay.
+        Writes to the long-lived skill store, not the 60-second colony signals.
         """
         if reward > 0:
-            self.signals.reinforce(self._key(kind, candidate), amount=float(reward), by="router")
+            self._skill_stigma.reinforce(self._key(kind, candidate), amount=float(reward), by="router")
+
+    def evaporate(self) -> int:
+        """Purge skill trails whose decayed strength has fallen below floor.
+
+        Called automatically by the colony when ``signals_auto_evaporate=True``.
+        Returns the number of trails removed.
+        """
+        return self._skill_stigma.evaporate()
 
 
 def route_reward(task: Any, *, scale: float = 500.0) -> float:

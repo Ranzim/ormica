@@ -603,7 +603,7 @@ class Ormica:
         if self._learner is None:
             from ormica.learning import StigmergicRouter
 
-            self._learner = StigmergicRouter(self.signals)
+            self._learner = StigmergicRouter(self.signals, load_fn=self._task_load)
         return self._learner
 
     def dispatch(self, description: str, *, kind: str, candidates: list, brain, **task_kwargs):
@@ -627,6 +627,13 @@ class Ormica:
         self._maybe_evaporate()
         return task
 
+    def _task_load(self, name: str) -> int:
+        """Current pending + running task count for the named agent."""
+        return sum(
+            1 for t in self._tasks
+            if t.target == name and getattr(t, "status", None) in ("pending", "running")
+        )
+
     def stigmergic_router(self, **kwargs):
         """A learning router over this colony's pheromone field.
 
@@ -636,6 +643,7 @@ class Ormica:
         """
         from ormica.learning import StigmergicRouter
 
+        kwargs.setdefault("load_fn", self._task_load)
         return StigmergicRouter(self.signals, **kwargs)
 
     async def arun_dag(
@@ -679,6 +687,11 @@ class Ormica:
             self.signals.evaporate()
         except Exception:
             pass
+        if self._learner is not None:
+            try:
+                self._learner.evaporate()
+            except Exception:
+                pass
 
     # --- memory ergonomics ---
 
