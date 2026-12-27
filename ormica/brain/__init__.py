@@ -12,7 +12,7 @@ cortex *constrains* what's permissible.
 Biological metaphor: the cerebrum — the bulk of neural processing.
 """
 
-from .cache import CachingBrain
+from .cache import AsyncCachingBrain, CachingBrain
 from .factory import make_brain
 from .mock import AsyncMockBrain, MockBrain
 from .protocol import AsyncBrain, Brain, Prompt, to_messages
@@ -23,6 +23,7 @@ from .types import BudgetExhausted, Message, Response, TokenBudget
 
 __all__ = [
     "AsyncBrain",
+    "AsyncCachingBrain",
     "AsyncMockBrain",
     "AsyncRetryingBrain",
     "BudgetExhausted",
