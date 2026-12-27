@@ -13,7 +13,7 @@
 [![CodeQL](https://img.shields.io/github/actions/workflow/status/Ranzim/ormica/github-code-scanning/codeql.yml?style=for-the-badge&logo=github&label=CodeQL&logoColor=white&color=5b21b6)](https://github.com/Ranzim/ormica/security/code-scanning)
 [![License: MIT](https://img.shields.io/badge/License-MIT-4c1d95.svg?style=for-the-badge)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-312e81.svg?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/downloads/)
-[![Tests](https://img.shields.io/badge/Tests-960%2B-1e1b4b.svg?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-1084%2B-1e1b4b.svg?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
 
 <br/>
 
@@ -184,7 +184,7 @@ pip install ormica[universal] # add OpenAI, Ollama, Groq, every OpenAI-compatibl
 pip install ormica[all]       # everything
 ```
 
-Python 3.10 or newer. Over 1000 tests, no API keys needed — run in seconds:
+Python 3.10 or newer. 1084 tests, no API keys needed — run in seconds:
 
 ```bash
 pip install -e ".[dev]" && pytest

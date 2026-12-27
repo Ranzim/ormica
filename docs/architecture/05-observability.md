@@ -45,6 +45,14 @@ collector.of_type("task.done")              # → list[Event]
 | `TASK_DONE` | A task succeeded |
 | `TASK_FAILED` | A task threw |
 | `THINK_RECORDED` | A `Brain.think` call completed (used by Thought Trail) |
+| `NODE_SPAWNED` | A node was added to the tree (`source="arbor"`, `node_id`, `name`, `role`, `parent_id`) |
+| `NODE_PRUNED` | A node and its subtree were removed (`source="arbor"`, `node_id`, `name`, `removed_ids`) |
+| `TREE_RESTORED` | `load_tree()` restored a snapshot (`source="arbor"`, `n_nodes`, `root`) |
+| `MESSAGE_SENT` | A postbox message was dispatched (`sender`, `recipient`, `subject`, `msg_id`) |
+
+`NODE_PRUNED` carries `removed_ids` — the ids of every node in the pruned subtree, not just the root — so observers can clean up stale references without walking the tree themselves.
+
+`TREE_RESTORED` lets dashboards and observers know the tree has been wholesale replaced after a `load_tree()` call; subscribe to it to trigger a re-read of the full tree state.
 
 A bad observer can never kill the bus — exceptions in `notify` are swallowed. Observability is a side concern.
 
@@ -99,12 +107,15 @@ Both `Agent.act` and `Agent.act_with_tools` call this after each `Brain.think` (
 
 Don't use events for coordination, and don't use signals for audit — they look similar but their consumers are different.
 
+## Hook error safety
+
+The `on_spawn` and `on_prune` callback hooks on `Tree` are wrapped in a try/except. If your hook raises, the exception is logged as a `WARNING` (via `logging.getLogger("ormica.arbor.tree")`) and the structural operation completes normally. A buggy hook can never abort a spawn or prune.
+
 ## What's deliberately *not* in this module
 
 - **No async `Observer.notify`.** Sync only. Observers should be cheap; if you need to ship events to a remote sink, queue in `notify` and flush elsewhere.
 - **No OpenTelemetry / Prometheus bridges.** Those are integrations; `observe` provides the seam.
 - **No filtering at the bus.** Subscribers get every event; filter inside your observer.
-- **No spawn / signal events** (yet). Task lifecycle covers 95% of debugging needs. Adding `signal.emitted` is a one-line addition when needed.
 
 ## Related
 

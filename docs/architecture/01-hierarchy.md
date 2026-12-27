@@ -90,6 +90,22 @@ org = Ormica("Acme", owner="Founder", policy=Canopy(
 org.plant("business")     # 4 departments; root permits each AUTO spawn
 ```
 
+## Events emitted by the tree
+
+The facade (`core.py`) emits structured events on every structural change:
+
+| Event | When | Key payload fields |
+|---|---|---|
+| `NODE_SPAWNED` | A node was added | `node_id`, `name`, `role`, `parent_id` |
+| `NODE_PRUNED` | A node and subtree were removed | `node_id`, `name`, `removed_ids` (all ids in the subtree) |
+| `TREE_RESTORED` | `load_tree()` rebuilt the tree from a snapshot | `n_nodes`, `root` |
+
+`removed_ids` lets dashboard and observer code clean up stale references for the entire pruned subtree, not just the root node. Subscribe to `TREE_RESTORED` to trigger a full re-read of the tree after `load_tree()`.
+
+## Hook error safety
+
+`Tree` supports `on_spawn` and `on_prune` callback hooks. If a hook raises, the exception is caught and logged as a `WARNING` — the structural operation always completes. A buggy hook can never abort a spawn or prune.
+
 ## Invariants
 
 - **Trees are sync.** Tree operations don't touch network or LLMs — keep them fast.

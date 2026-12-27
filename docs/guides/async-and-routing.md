@@ -58,6 +58,29 @@ ormica run --async --concurrency 5
 
 Identical effect, no Python required. Use it for batch runs from cron / CI.
 
+## DAG-aware parallel execution
+
+When tasks have explicit `depends_on` relationships, use `arun_dag` instead of `arun`. It runs independent branches concurrently and passes each prerequisite's result into its downstream task's prompt:
+
+```python
+from ormica import Task
+
+org._tasks = [
+    Task(description="gather data",   id="a"),
+    Task(description="analyse data",  id="b", depends_on=["a"]),
+    Task(description="write summary", id="c", depends_on=["b"]),
+]
+result = await org.arun_dag(brain=AsyncClaudeBrain(), concurrency=4)
+```
+
+**What `arun_dag` guarantees:**
+- Tasks are only started once all their prerequisites reach `done`.
+- If a prerequisite fails, all direct and transitive dependents are skipped with `status="blocked"` (not `"failed"` — they never ran).
+- If a `depends_on` id is not in the queue and not already `done`, a `ValueError` is raised before anything runs.
+- Independent branches run concurrently up to `concurrency`.
+
+Pairs naturally with `org.plan()` / `org.enqueue_plan()` — the planner produces dependency-annotated tasks that `arun_dag` can schedule optimally.
+
 ## Mixed-provider routing
 
 Use a `Router` to give different nodes different brains:

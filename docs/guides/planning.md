@@ -60,10 +60,10 @@ tasks = plan.to_tasks()   # leaves, dependency-respecting order
 
 A dependency cycle or a reference to a non-existent step raises `PlanError`.
 
-> Ordering is currently enforced by *sequence* — the sequential runner executes
-> tasks in the order `to_tasks()` returns. True parallel dependency scheduling
-> (run independent branches concurrently, block only on real prerequisites) is a
-> runner-level follow-up.
+> For sequential runs, `to_tasks()` returns a topologically sorted order and
+> `org.run()` executes them one by one. For true parallel dependency scheduling
+> — run independent branches concurrently, block only on real prerequisites —
+> use `org.arun_dag()` (see [Async + Router](./async-and-routing.md)).
 
 ## Recursive decomposition
 
