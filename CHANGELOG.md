@@ -64,12 +64,73 @@ and the postbox is fixed and test-covered. 1084 tests, all green.
   `_drain_inbox()` reads `meta["sender_name"]` so the receiver sees `"alice"`,
   not a hex node id.
 
+#### Canopy (`canopy/governor.py`)
+
+- **`BudgetGovernor.headroom(parent)`** — new method returns how many more agents
+  the governor will approve right now (smallest headroom across `max_agents`,
+  `max_spawns`, and token budget). Use it before a batch spawn to avoid a
+  half-planted colony: check `gov.headroom(parent) >= len(batch)` before
+  iterating, rather than discovering mid-loop that the limit was hit.
+- **`max_agents=0` documented and tested** — treated as "deny everything" (the
+  root already occupies one slot). Previously undocumented edge case.
+- **Module docstring expanded** — root-counting semantics, `max_agents=0`,
+  restart counter-reset, and batch-spawn half-planted-colony risks are all
+  explicitly documented.
+
+#### Cortex (`cortex/rule.py`, `cortex/constitution.py`, `cortex/grounding.py`)
+
+- **`Rule` validates `stage` and `severity` on construction** — a typo like
+  `stage="verifiy"` or `severity="Hard"` now raises a clear `ValueError`
+  immediately instead of silently creating a rule that never fires.
+- **`Constitution.enforce()` includes soft violations in `RuleViolation`** —
+  previously, when a hard rule failed, any co-occurring soft violations were
+  silently discarded. The raised `RuleViolation` now carries all violations so
+  callers have the full picture.
+- **`Constitution.for_stage()` validates the stage name** — unknown stage strings
+  raise `ValueError` instead of returning an empty list that looks like "no rules".
+- **`grounded()` wraps bare booleans in `CheckResult`** — a predicate returning
+  plain `False` previously gave the LLM "check returned False" with no context.
+  It now returns `CheckResult(False, "grounded check '<name>' failed")` so the
+  retry feedback names the specific check that failed.
+- **`strip_fence()` exported** — the markdown code-fence stripper used internally
+  by `sandbox_oracle` and `artifact_oracle` is now a public helper in
+  `ormica.cortex`. Useful in custom oracles where the LLM wraps its output in a
+  code block even when not asked to.
+- **`artifact_oracle` strips fences before parsing** — previously
+  `artifact_type.parse(text)` would fail on fenced JSON (a common LLM habit);
+  it now calls `strip_fence(text)` first.
+
+#### CLI (`cli/main.py`)
+
+- **`ormica run` surfaces `ValueError` from runners** — a DAG dep validation
+  error (outside-queue non-done dependency) previously escaped as an unhandled
+  exception. It now prints `error: <message>` to stderr and exits with code 1.
+
+### Docs
+
+- `docs/architecture/01-hierarchy.md` — events table, hook safety, `removed_ids`
+- `docs/architecture/05-observability.md` — `NODE_SPAWNED`, `NODE_PRUNED`,
+  `TREE_RESTORED`, `MESSAGE_SENT` in canonical events table; hook safety section
+- `docs/architecture/07-runtime.md` — `act()` sequence updated, Task status table
+  extended, AsyncTaskRunner safety guarantees, AsyncDagRunner section, inbox
+  format, HealingPolicy respawn note
+- `docs/guides/async-and-routing.md` — DAG-aware parallel execution section
+- `docs/guides/dag-execution.md` — `"blocked"` vs `"failed"` corrected, dep
+  validation guarantee documented
+- `docs/guides/durable-runs.md` — `blocked` reset by `resume()`, tree
+  persistence section, stale caveat removed
+- `docs/guides/messaging.md` — inbox-reaches-prompt section, `sender_name` meta
+- `docs/guides/persistence.md` — `mailbox/*` and `arbor/tree` in persisted table
+- `docs/guides/planning.md` — parallel dep scheduling note updated to point at
+  `arun_dag`
+
 ### Test coverage
 
 - **1084 tests**, up from 1071 before this audit cycle.
-- New files / additions: `test_observe.py` (hook + TREE_RESTORED tests),
-  `test_dag_runner.py` (9 new runner tests), `test_postbox.py` (5 new inbox
-  tests).
+- New / expanded: `test_observe.py`, `test_dag_runner.py`, `test_postbox.py`,
+  `test_governor.py`, `test_grounding.py`, `test_cortex.py`, `test_ormica.py`,
+  `test_async_runtime.py`, `test_cli.py`, `test_runtime.py`,
+  `test_file_backend.py`, `test_sqlite_backend.py`.
 
 ## [0.12.0] — 2026-12-24
 
