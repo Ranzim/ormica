@@ -64,6 +64,10 @@ class Task:
     artifact: Optional[Artifact] = None
     # tokens the brain reported for this task's run (0 until it runs).
     tokens_used: int = 0
+    # Optional task-kind for stigmergic learning. When set, the runner
+    # automatically reinforces org.learner after the task finishes so
+    # arun / arun_dag build skill trails the same way dispatch() does.
+    kind: Optional[str] = None
 
     @classmethod
     def from_record(cls, payload: dict) -> "Task":
@@ -82,6 +86,7 @@ class Task:
             depends_on=list(payload.get("depends_on", [])),
             artifact=Artifact.from_record(art) if art else None,
             produces=ArtifactType.from_record(prod) if prod else None,
+            kind=payload.get("kind"),
         )
 
 
@@ -134,6 +139,7 @@ def _record_task(org: "Ormica", task: Task, author: Node) -> None:
         "depends_on": list(task.depends_on),
         "artifact": task.artifact.to_record() if task.artifact is not None else None,
         "produces": task.produces.to_record() if task.produces is not None else None,
+        "kind": task.kind,
     }
     org.memory.write(f"tasks/{task.id}", payload, author=author.id)
 
@@ -241,6 +247,21 @@ def _maybe_auto_emit(org: "Ormica", task: Task, node: Node) -> None:
                 )
         for topic, strength in node.meta.get("emits", ()):
             org.signals.reinforce(topic, amount=float(strength), by=node.id)
+    except Exception:
+        pass
+
+
+def _maybe_reinforce(org: "Ormica", task: Task) -> None:
+    """Auto-reinforce the learner when a task was routed with a kind.
+
+    Swallows exceptions so a learning failure never masks a successful task.
+    ``route_reward`` returns 0 for non-done tasks, so failures lay no trail.
+    """
+    if not task.kind:
+        return
+    try:
+        from ormica.learning import route_reward
+        org.learner.reinforce(task.kind, task.target, route_reward(task))
     except Exception:
         pass
 
@@ -472,6 +493,7 @@ class TaskRunner:
         finally:
             _record_task(self.org, task, record_author)
             _maybe_auto_emit(self.org, task, record_author)
+            _maybe_reinforce(self.org, task)
             if task.status == "done":
                 self.org.events.emit(
                     TASK_DONE,
@@ -674,6 +696,7 @@ class AsyncTaskRunner:
         finally:
             _record_task(self.org, task, record_author)
             _maybe_auto_emit(self.org, task, record_author)
+            _maybe_reinforce(self.org, task)
             if task.status == "done":
                 self.org.events.emit(
                     TASK_DONE,

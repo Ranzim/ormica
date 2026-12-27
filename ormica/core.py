@@ -326,12 +326,17 @@ class Ormica:
         dept: Optional[str] = None,
         priority: str = "normal",
         produces: Optional[Any] = None,
+        kind: Optional[str] = None,
     ):
         """Append a task to the work queue. ``dept`` is an alias for ``target``.
 
         Set ``produces`` to an :class:`~ormica.artifact.ArtifactType` to declare
         a typed output: the runner validates the answer into ``task.artifact``,
         and DAG dependents receive that structured artifact instead of raw text.
+
+        Set ``kind`` to enable stigmergic learning on this task: the runner will
+        automatically reinforce the learner after the task finishes, so ``arun``
+        and ``arun_dag`` build skill trails the same way ``dispatch`` does.
         """
         from ormica.runtime import Task
 
@@ -340,6 +345,7 @@ class Ormica:
             target=target or dept or "",
             priority=priority,
             produces=produces,
+            kind=kind,
         )
         self._tasks.append(task)
         return task
@@ -615,14 +621,13 @@ class Ormica:
         it gets better at your work on its own — no manual router wiring. This is
         domain-blind: ``kind`` and ``candidates`` are yours to define.
         """
-        from ormica.learning import route_reward
         from ormica.runtime import Task, TaskRunner
 
         names = [c.name if hasattr(c, "name") else str(c) for c in candidates]
         choice = self.learner.select(kind, names)
-        task = Task(description=description, target=choice, **task_kwargs)
+        task = Task(description=description, target=choice, kind=kind, **task_kwargs)
         TaskRunner(self, brain=brain).run([task])
-        self.learner.reinforce(kind, choice, route_reward(task))
+        # reinforcement happens inside the runner via _maybe_reinforce
         self._tasks.append(task)
         self._maybe_evaporate()
         return task
