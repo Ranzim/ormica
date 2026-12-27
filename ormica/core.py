@@ -521,6 +521,13 @@ class Ormica:
         breaker (re-routing to root and/or pruning + respawning the node), and
         tasks that exhaust their retries land in :attr:`dead_letter`.
         """
+        import inspect
+
+        think_fn = getattr(brain, "think", None)
+        if think_fn is not None and inspect.iscoroutinefunction(think_fn):
+            raise TypeError(
+                f"{type(brain).__name__} is an async brain — use org.arun() instead of org.run()"
+            )
         from ormica.runtime import TaskRunner
 
         runner = TaskRunner(
@@ -588,6 +595,13 @@ class Ormica:
         bands finish before lower ones start. Pass ``heal=HealingPolicy(...)``
         for self-repair (each retry pass stays concurrent).
         """
+        import inspect
+
+        think_fn = getattr(brain, "think", None)
+        if think_fn is not None and not inspect.iscoroutinefunction(think_fn):
+            raise TypeError(
+                f"{type(brain).__name__} is a sync brain — use org.run() instead of org.arun()"
+            )
         from ormica.runtime import AsyncTaskRunner
 
         runner = AsyncTaskRunner(
@@ -667,6 +681,13 @@ class Ormica:
         failure are skipped. Pair with :meth:`plan` + :meth:`enqueue_plan`, which
         wire the plan's dependencies onto the tasks.
         """
+        import inspect
+
+        think_fn = getattr(brain, "think", None)
+        if think_fn is not None and not inspect.iscoroutinefunction(think_fn):
+            raise TypeError(
+                f"{type(brain).__name__} is a sync brain — use org.run() instead of org.arun_dag()"
+            )
         from ormica.runtime import AsyncDagRunner
 
         runner = AsyncDagRunner(

@@ -77,6 +77,23 @@ def test_name_reuse_allowed_after_prune():
     assert reborn.name == "sales"
 
 
+def test_run_rejects_async_brain():
+    from ormica.brain import AsyncMockBrain
+    org = Ormica("Acme")
+    org.task("hi")
+    with pytest.raises(TypeError, match="async brain"):
+        org.run(brain=AsyncMockBrain("async-bot"))
+
+
+def test_arun_rejects_sync_brain():
+    import asyncio
+    from ormica.brain import MockBrain
+    org = Ormica("Acme")
+    org.task("hi")
+    with pytest.raises(TypeError, match="sync brain"):
+        asyncio.run(org.arun(brain=MockBrain("sync-bot")))
+
+
 def test_prune_accepts_node_or_name():
     org = Ormica("Acme")
     org.spawn("ops")
