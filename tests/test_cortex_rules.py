@@ -20,6 +20,7 @@ from ormica.cortex.rules import (
     min_response_length,
     min_task_description,
     no_child_name,
+    no_pii,
     require_json,
     unique_role_in_subtree,
 )
@@ -280,3 +281,71 @@ def test_require_json_passes_valid_response():
                   constitution=Constitution([require_json()]))
     response = agent.act("give me data")
     assert response.content == '{"ok": true}'
+
+
+# --- no_pii tests -------------------------------------------------------------
+
+def _pii_agent(reply: str):
+    from ormica import Agent, Ormica
+    from ormica.brain import MockBrain
+    from ormica.cortex import Constitution
+    org = Ormica("HQ")
+    node = org.spawn("clerk")
+    return Agent(node, MockBrain(reply=reply), constitution=Constitution([no_pii()]))
+
+
+def test_no_pii_blocks_ssn():
+    with pytest.raises(RuleViolation, match="ssn"):
+        _pii_agent("Your SSN is 123-45-6789.").act("go")
+
+
+def test_no_pii_blocks_credit_card():
+    with pytest.raises(RuleViolation, match="credit_card"):
+        _pii_agent("Card: 4111 1111 1111 1111").act("go")
+
+
+def test_no_pii_blocks_iban():
+    with pytest.raises(RuleViolation, match="iban"):
+        _pii_agent("Bank account: DE89370400440532013000").act("go")
+
+
+def test_no_pii_blocks_phone():
+    with pytest.raises(RuleViolation, match="phone"):
+        _pii_agent("Call me at 030-123-4567.").act("go")
+
+
+def test_no_pii_blocks_email():
+    with pytest.raises(RuleViolation, match="email"):
+        _pii_agent("Contact: alice@example.com").act("go")
+
+
+def test_no_pii_passes_clean_response():
+    agent = _pii_agent("The meeting is on Friday.")
+    response = agent.act("go")
+    assert response.content == "The meeting is on Friday."
+
+
+def test_no_pii_selective_disable():
+    from ormica import Agent, Ormica
+    from ormica.brain import MockBrain
+    from ormica.cortex import Constitution
+    # email off — email in response should pass
+    org = Ormica("HQ")
+    node = org.spawn("clerk")
+    agent = Agent(
+        node,
+        MockBrain(reply="Contact: alice@example.com"),
+        constitution=Constitution([no_pii({"email": False})]),
+    )
+    response = agent.act("go")
+    assert "alice@example.com" in response.content
+
+
+def test_no_pii_unknown_type_raises():
+    with pytest.raises(ValueError, match="unknown PII type"):
+        no_pii({"passport": True})
+
+
+def test_no_pii_all_disabled_raises():
+    with pytest.raises(ValueError, match="at least one"):
+        no_pii({k: False for k in ("ssn", "credit_card", "iban", "phone", "email")})

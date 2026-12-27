@@ -29,9 +29,9 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Iterable, Union
+from typing import Any, Iterable, Optional, Union
 
-from .rule import Rule
+from .rule import CheckResult, Rule
 
 # A pattern is either a substring (matched case-insensitively) or a
 # compiled regex (used as-is). Both are supported by ``re.search``.
@@ -374,6 +374,86 @@ def require_json() -> Rule:
         description="Response content must parse as valid JSON.",
         check=_is_json,
         stage="post",
+    )
+
+
+# --- PII detection ------------------------------------------------------------
+
+# Each pattern is conservative: requires separators or structure to reduce
+# false positives on plain numbers or short alphanumeric sequences.
+
+_PII_PATTERNS: dict[str, re.Pattern] = {
+    # US Social Security Numbers: 123-45-6789 or 123 45 6789 (separators required)
+    "ssn": re.compile(r"\b\d{3}[-\s]\d{2}[-\s]\d{4}\b"),
+    # 16-digit cards (Visa/MC/Discover) and 15-digit Amex — separators optional
+    "credit_card": re.compile(
+        r"\b(?:\d{4}[- ]?){3}\d{4}\b"
+        r"|\b3[47]\d{2}[- ]?\d{6}[- ]?\d{5}\b"
+    ),
+    # IBANs: 2-letter country code + 2 check digits + 11–30 alphanumerics
+    # Covers all current IBAN countries (Norway 15 chars → Malta 31 chars)
+    "iban": re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b"),
+    # Phone numbers with explicit separators (national and international)
+    "phone": re.compile(
+        r"\b(?:\+\d{1,3}\s?)?(?:\(?\d{1,4}\)?\s?)?\d{3}[-.\s]\d{3,4}[-.\s]\d{4}\b"
+    ),
+    # Email addresses
+    "email": re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"),
+}
+
+
+def no_pii(spec: Optional[dict] = None, *, stage: str = "post") -> Rule:
+    """Block responses (or prompts) that contain recognisable PII.
+
+    By default all five detectors are active:
+
+    - ``ssn`` — US Social Security Numbers (``123-45-6789``)
+    - ``credit_card`` — 16-digit cards (Visa/MC/etc.) and 15-digit Amex
+    - ``iban`` — International Bank Account Numbers (all countries)
+    - ``phone`` — phone numbers with separators, national and international
+    - ``email`` — email addresses
+
+    Pass a dict to toggle individual detectors::
+
+        no_pii()                                 # all on (default)
+        no_pii({"ssn": True, "email": True})     # only SSN + email
+        no_pii({"iban": False, "phone": False})  # all except IBAN and phone
+
+    Use ``stage="pre"`` to screen incoming prompts for PII instead of
+    outgoing responses.
+    """
+    enabled: dict[str, bool] = {k: True for k in _PII_PATTERNS}
+    if spec is not None:
+        for key, val in spec.items():
+            if key not in _PII_PATTERNS:
+                raise ValueError(
+                    f"no_pii: unknown PII type {key!r}. "
+                    f"Valid types: {sorted(_PII_PATTERNS)}"
+                )
+            enabled[key] = bool(val)
+
+    active = {k: p for k, p in _PII_PATTERNS.items() if enabled[k]}
+    if not active:
+        raise ValueError("no_pii: at least one PII type must be enabled")
+
+    label = ",".join(sorted(active))
+
+    def _check(ctx: dict) -> CheckResult:
+        text = ctx["response"].content if stage == "post" else _prompt_text(ctx["prompt"])
+        found = [kind for kind, pattern in active.items() if pattern.search(text)]
+        if found:
+            return CheckResult(
+                ok=False,
+                reason=f"Detected possible PII ({', '.join(sorted(found))}). "
+                       f"Remove or redact before returning.",
+            )
+        return CheckResult(ok=True)
+
+    return Rule(
+        name=f"no_pii_{label}",
+        description=f"Must not contain detectable PII: {label}.",
+        check=_check,
+        stage=stage,
     )
 
 

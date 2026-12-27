@@ -66,6 +66,8 @@ RULE_FACTORIES: dict[str, Any] = {
     "max_response_tokens": _R.max_response_tokens,
     "min_response_length": _R.min_response_length,
     "require_json": _R.require_json,
+    # post / pre
+    "no_pii": _R.no_pii,
 }
 
 

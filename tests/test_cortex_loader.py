@@ -82,6 +82,7 @@ def test_registry_covers_all_library_factories():
         "min_runtime_task_description",
         "banned_words", "banned_word_stems",
         "max_response_tokens", "min_response_length", "require_json",
+        "no_pii",
     }}
     assert factory_names == set(RULE_FACTORIES)
 
