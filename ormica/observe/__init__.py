@@ -27,6 +27,7 @@ from .event import (
     Event,
 )
 from .observer import (
+    BackgroundObserver,
     CollectObserver,
     ConsoleObserver,
     CounterObserver,
@@ -44,6 +45,7 @@ from .export import (
 from .trace import THINK_RECORDED, Trace, TraceEntry, TraceObserver, emit_think_event
 
 __all__ = [
+    "BackgroundObserver",
     "CollectObserver",
     "ConsoleObserver",
     "CounterObserver",

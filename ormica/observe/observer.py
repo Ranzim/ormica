@@ -1,11 +1,16 @@
 """Observers — receive events emitted by the colony."""
 from __future__ import annotations
 
+import logging
+import queue
 import sys
+import threading
 from datetime import datetime, timezone
 from typing import IO, Optional, Protocol, runtime_checkable
 
 from .event import Event
+
+_logger = logging.getLogger(__name__)
 
 
 @runtime_checkable
@@ -141,3 +146,59 @@ class ConsoleObserver:
                 f"succeeded={p.get('succeeded', 0)} failed={p.get('failed', 0)}",
                 file=self.stream,
             )
+
+
+class BackgroundObserver:
+    """Wraps a slow observer so its notify() calls never block the event bus.
+
+    Events are queued and processed by a background daemon thread. Use this
+    for observers that do I/O — HTTP calls, file writes, database inserts —
+    so a slow Slack notification or log flush never stalls the run.
+
+    Usage::
+
+        org.events.subscribe(BackgroundObserver(SlackObserver()))
+
+    Call :meth:`stop` when the process exits to drain the queue cleanly.
+    Call :meth:`flush` to wait until all queued events have been processed.
+    """
+
+    def __init__(self, inner: Observer, *, maxsize: int = 0) -> None:
+        self._inner = inner
+        self._queue: queue.Queue = queue.Queue(maxsize=maxsize)
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def notify(self, event: Event) -> None:
+        try:
+            self._queue.put_nowait(event)
+        except queue.Full:
+            pass  # drop silently if the queue is bounded and full
+
+    def _run(self) -> None:
+        while True:
+            event = self._queue.get()
+            if event is None:              # None is the stop sentinel
+                self._queue.task_done()
+                break
+            try:
+                self._inner.notify(event)
+            except Exception as exc:       # noqa: BLE001
+                _logger.warning(
+                    "BackgroundObserver: %s raised %s on event %r: %s",
+                    type(self._inner).__name__,
+                    type(exc).__name__,
+                    event.type,
+                    exc,
+                )
+            finally:
+                self._queue.task_done()
+
+    def stop(self, timeout: float = 5.0) -> None:
+        """Drain the queue and stop the background thread."""
+        self._queue.put(None)
+        self._thread.join(timeout=timeout)
+
+    def flush(self, timeout: float = 5.0) -> None:
+        """Block until all currently queued events have been processed."""
+        self._queue.join()
