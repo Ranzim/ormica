@@ -114,12 +114,13 @@ def test_failing_cortex_marks_task_failed_and_loop_continues():
         assert "RuntimeError" in task.error
 
 
-def test_unknown_target_marks_task_failed_not_crash():
+def test_unknown_target_raises_before_run():
+    """An unknown dept name must raise a clear ValueError before any task runs."""
+    import pytest
     org = Ormica("HQ")
     org.task("ghost work", dept="nonexistent")
-    result = org.run(brain=MockBrain(replies=["x"]))
-    assert result.failed == 1
-    assert "NodeNotFound" in org.tasks[0].error
+    with pytest.raises(ValueError, match="nonexistent"):
+        org.run(brain=MockBrain(replies=["x"]))
 
 
 def test_priority_ordering_high_before_normal_before_low():

@@ -120,11 +120,11 @@ def test_write_with_explicit_node_uses_its_id():
     assert entry.author == ops.id
 
 
-def test_remember_returns_value_or_default():
+def test_recall_returns_value_or_default():
     org = Ormica("Acme")
     org.write("k", "v")
-    assert org.remember("k") == "v"
-    assert org.remember("missing", default=42) == 42
+    assert org.recall("k") == "v"
+    assert org.recall("missing", default=42) == 42
 
 
 def test_scope_returns_per_node_view():
@@ -222,3 +222,204 @@ def test_repr_includes_name_owner_and_size():
     assert "Acme" in text
     assert "Founder" in text
     assert "2" in text
+
+
+# --- item 1: recall() reads, agent.remember() writes -------------------------
+
+
+def test_recall_is_a_read_not_a_write():
+    """org.recall() must read; agent.remember() writes — opposite operations."""
+    from ormica import Agent
+    from ormica.brain import MockBrain
+
+    org = Ormica("Acme")
+    node = org.spawn("scout")
+    agent = Agent(node, MockBrain(replies=["done"]), memory=org.memory)
+    agent.remember("note", "found it")           # write via agent
+    assert org.recall("note") == "found it"      # read via org
+    assert org.recall("missing", default=99) == 99
+
+
+# --- item 3: auto-save tree with durable backend -----------------------------
+
+
+def test_auto_save_tree_after_run_with_memory_db(tmp_path):
+    """When memory_db is provided, run() auto-saves the tree — no manual save needed."""
+    from ormica.brain import MockBrain
+
+    db = str(tmp_path / "colony.db")
+    org = Ormica("Acme", memory_db=db)
+    org.spawn("sales")
+    org.task("hello", dept="sales")
+    org.run(brain=MockBrain(replies=["hi"]))
+
+    # A fresh instance using the same DB must be able to restore the tree.
+    org2 = Ormica("Acme", memory_db=db)
+    assert org2.load_tree()
+    assert org2.find("sales") is not None
+
+
+def test_no_auto_save_without_durable_backend():
+    """In-memory backend: auto-save is off — save_tree() is a no-op on in-memory anyway."""
+    from ormica.brain import MockBrain
+
+    org = Ormica("Acme")  # no memory_db / memory_path
+    assert org._auto_save_tree is False
+    org.spawn("scout")
+    org.task("hi", dept="scout")
+    org.run(brain=MockBrain(replies=["ok"]))  # should not raise
+
+
+# --- item 4: unknown dept name gives a clear error before the run ------------
+
+
+def test_run_raises_on_unknown_dept():
+    """A typo in dept= must raise ValueError before any task executes."""
+    from ormica.brain import MockBrain
+
+    org = Ormica("Acme")
+    org.spawn("sales")
+    org.task("send email", dept="slaes")  # typo
+    with pytest.raises(ValueError, match="slaes"):
+        org.run(brain=MockBrain(replies=["ok"]))
+
+
+def test_run_suggests_closest_match_for_typo():
+    from ormica.brain import MockBrain
+
+    org = Ormica("Acme")
+    org.spawn("sales")
+    org.task("hi", dept="slaes")
+    with pytest.raises(ValueError, match="sales"):  # suggestion included
+        org.run(brain=MockBrain(replies=["ok"]))
+
+
+def test_run_empty_target_goes_to_root():
+    """Empty target is valid — routes to root agent, not an error."""
+    from ormica.brain import MockBrain
+
+    org = Ormica("Acme")
+    org.task("hi")  # no dept
+    result = org.run(brain=MockBrain(replies=["ok"]))
+    assert result.succeeded == 1
+
+
+# --- depends_on raises on non-dag runner -------------------------------------
+
+
+def test_run_raises_when_task_has_depends_on():
+    """run() ignores depends_on — it must refuse, not silently produce wrong order."""
+    from ormica.brain import MockBrain
+
+    org = Ormica("Acme")
+    t1 = org.task("step A")
+    t2 = org.task("step B")
+    t2.depends_on = [t1.id]
+    with pytest.raises(ValueError, match="arun_dag"):
+        org.run(brain=MockBrain(replies=["a", "b"]))
+
+
+# --- prune() cleans up orphaned tasks and tools ------------------------------
+
+
+def test_prune_cancels_pending_tasks_for_removed_agent():
+    from ormica.brain import MockBrain
+
+    org = Ormica("Acme")
+    sales = org.spawn("sales")
+    org.task("send email", dept="sales")
+
+    org.prune(sales)
+
+    # The task was never run, so it should now be failed with a clear reason
+    assert org.tasks[0].status == "failed"
+    assert "pruned" in org.tasks[0].error
+
+
+def test_prune_removes_tool_registrations():
+    from ormica.brain import MockBrain, tool
+
+    org = Ormica("Acme")
+    sales = org.spawn("sales")
+
+    @tool
+    def ping() -> str:
+        """Returns pong."""
+        return "pong"
+
+    org.give_tools(sales, [ping])
+    assert len(org.tools_for(sales)) == 1
+
+    org.prune(sales)
+    # The node is gone but the internal dict should be clean
+    assert sales.id not in org._node_tools
+
+
+def test_prune_does_not_cancel_done_tasks():
+    """Finished tasks stay in the queue — they carry historical results."""
+    from ormica.brain import MockBrain
+
+    org = Ormica("Acme")
+    sales = org.spawn("sales")
+    org.task("hi", dept="sales")
+    org.run(brain=MockBrain(replies=["done"]))   # task is now "done"
+
+    org.prune(sales)
+    assert org.tasks[0].status == "done"  # untouched
+
+
+# --- give_tools() deduplication by name -------------------------------------
+
+
+def test_give_tools_deduplicates_by_name():
+    from ormica.brain import tool
+
+    org = Ormica("Acme")
+    node = org.spawn("scout")
+
+    @tool
+    def ping() -> str:
+        """Returns pong."""
+        return "pong"
+
+    org.give_tools(node, [ping])
+    org.give_tools(node, [ping])  # second call — same tool
+    assert len(org.tools_for(node)) == 1
+
+
+def test_give_tools_allows_different_tools():
+    from ormica.brain import tool
+
+    org = Ormica("Acme")
+    node = org.spawn("scout")
+
+    @tool
+    def ping() -> str:
+        """Returns pong."""
+        return "pong"
+
+    @tool
+    def pong() -> str:
+        """Returns ping."""
+        return "ping"
+
+    org.give_tools(node, [ping])
+    org.give_tools(node, [pong])
+    assert len(org.tools_for(node)) == 2
+
+
+# --- write() author= alias ---------------------------------------------------
+
+
+def test_write_author_alias():
+    org = Ormica("Acme")
+    sales = org.spawn("sales")
+    entry = org.write("note", "hi", author=sales)
+    assert entry.author == sales.id
+
+
+def test_write_by_and_author_together_raises():
+    org = Ormica("Acme")
+    sales = org.spawn("sales")
+    with pytest.raises(ValueError, match="by= or author="):
+        org.write("note", "hi", by=sales, author=sales)

@@ -104,20 +104,24 @@ def cmd_run(args: argparse.Namespace) -> int:
     for t in config.tasks:
         org.task(t.description, dept=t.dept or t.target, priority=t.priority)
 
-    if args.async_:
-        if args.heal:
-            print("note: --heal applies to sync runs only; ignoring for --async",
-                  file=sys.stderr)
-        result = asyncio.run(
-            org.arun(brain=brain, concurrency=args.concurrency)
-        )
-    else:
-        heal = None
-        if args.heal:
-            from ormica import HealingPolicy
+    try:
+        if args.async_:
+            if args.heal:
+                print("note: --heal applies to sync runs only; ignoring for --async",
+                      file=sys.stderr)
+            result = asyncio.run(
+                org.arun(brain=brain, concurrency=args.concurrency)
+            )
+        else:
+            heal = None
+            if args.heal:
+                from ormica import HealingPolicy
 
-            heal = HealingPolicy.from_preferences(org.preferences)
-        result = org.run(brain=brain, heal=heal)
+                heal = HealingPolicy.from_preferences(org.preferences)
+            result = org.run(brain=brain, heal=heal)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     print(
         f"processed={result.processed} succeeded={result.succeeded} "
         f"failed={result.failed}"

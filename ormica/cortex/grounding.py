@@ -25,10 +25,25 @@ from .rule import CheckResult, Rule
 Oracle = Callable[[str, dict], Any]  # returns CheckResult | bool
 
 
-def _extract_code(text: str) -> str:
-    """Pull code out of a possibly markdown-fenced reply."""
+def strip_fence(text: str) -> str:
+    """Strip a Markdown code fence from *text*, returning only the inner content.
+
+    Handles both typed (```json) and untyped (```) fences. When no fence is
+    present the text is returned as-is. Use this in custom oracles that expect
+    plain JSON or code — LLMs frequently wrap their output in a code block even
+    when not asked to.
+
+        def my_oracle(text: str, ctx: dict) -> CheckResult:
+            data = json.loads(strip_fence(text))
+            ...
+    """
     m = re.search(r"```(?:[a-zA-Z0-9_]+)?\s*(.+?)```", text, re.DOTALL)
     return (m.group(1) if m else text).strip()
+
+
+# Keep the private name as an alias so sandbox_oracle's `extract=` default
+# still works if someone stored a reference to the old private helper.
+_extract_code = strip_fence
 
 
 def grounded(
@@ -42,7 +57,16 @@ def grounded(
     """Turn an oracle into a (verify-stage) :class:`~ormica.cortex.Rule`."""
 
     def check(ctx: dict):
-        return oracle(getattr(ctx.get("response"), "content", "") or "", ctx)
+        text = getattr(ctx.get("response"), "content", "") or ""
+        result = oracle(text, ctx)
+        # Convert a bare bool to CheckResult so the retry feedback is useful.
+        # A plain False gives the LLM "check returned False" with no context;
+        # at minimum, surfacing the rule name helps the model know what failed.
+        if result is True:
+            return CheckResult(True)
+        if result is False:
+            return CheckResult(False, f"grounded check {name!r} failed")
+        return result  # already a CheckResult
 
     return Rule(
         name=name,
@@ -110,7 +134,7 @@ def artifact_oracle(artifact_type: Any) -> Oracle:
 
     def oracle(text: str, ctx: dict) -> CheckResult:
         try:
-            artifact_type.parse(text)
+            artifact_type.parse(strip_fence(text))
         except ArtifactError as exc:
             return CheckResult(False, str(exc))
         return CheckResult(True)

@@ -425,3 +425,115 @@ def test_run_loop_marks_task_failed_on_rule_violation():
     by_target = {t.target: t for t in org.tasks}
     assert "RuleViolation" in by_target["ghost"].error
     assert by_target["scout"].status == "done"
+
+
+# --- Rule validation at construction ------------------------------------------
+
+
+def test_rule_invalid_stage_raises_on_construction():
+    with pytest.raises(ValueError, match="stage"):
+        Rule(name="x", description="", check=lambda _: True, stage="psot")
+
+
+def test_rule_invalid_severity_raises_on_construction():
+    with pytest.raises(ValueError, match="severity"):
+        Rule(name="x", description="", check=lambda _: True, severity="HARD")
+
+
+def test_rule_valid_spawn_stage_accepted():
+    rule = Rule(name="x", description="", check=lambda _: True, stage="spawn")
+    assert rule.stage == "spawn"
+
+
+def test_rule_valid_verify_stage_accepted():
+    rule = Rule(name="x", description="", check=lambda _: True, stage="verify")
+    assert rule.stage == "verify"
+
+
+# --- evaluate() unexpected return type ----------------------------------------
+
+
+def test_rule_evaluate_rejects_dict_return_as_violation():
+    """A rule returning a dict (even {"ok": False}) must NOT silently pass."""
+    rule = Rule(name="bad_rule", description="", check=lambda _: {"ok": False})
+    v = rule.evaluate({})
+    assert v is not None
+    assert "dict" in v.reason
+
+
+def test_rule_evaluate_rejects_int_return_as_violation():
+    """An integer like 1 (truthy) is not a valid bool — must fail safe."""
+    rule = Rule(name="bad_int", description="", check=lambda _: 1)
+    v = rule.evaluate({})
+    assert v is not None
+    assert "int" in v.reason
+
+
+def test_rule_evaluate_rejects_none_return_as_violation():
+    """A rule with a missing return statement returns None — fail safe."""
+    def _no_return(_ctx):
+        pass  # returns None implicitly
+
+    rule = Rule(name="no_return", description="", check=_no_return)
+    v = rule.evaluate({})
+    assert v is not None
+    assert "NoneType" in v.reason
+
+
+def test_rule_evaluate_true_passes():
+    rule = Rule(name="ok", description="", check=lambda _: True)
+    assert rule.evaluate({}) is None
+
+
+def test_rule_evaluate_false_blocks():
+    rule = Rule(name="no", description="", check=lambda _: False)
+    v = rule.evaluate({})
+    assert v is not None
+
+
+# --- Constitution additional correctness --------------------------------------
+
+
+def test_check_continues_after_one_rule_crashes():
+    """A crashing rule becomes a Violation; the remaining rules still run."""
+    boom = Rule(name="boom", description="", check=lambda _: 1 / 0)
+    ok = Rule(name="ok", description="", check=lambda _: False)
+    c = Constitution([boom, ok])
+    violations = c.check({})
+    assert len(violations) == 2
+    names = {v.rule.name for v in violations}
+    assert names == {"boom", "ok"}
+
+
+def test_enforce_includes_soft_violations_in_rule_violation_when_hard_fails():
+    """Soft violations must not be silently lost when a hard rule also fails."""
+    c = Constitution([
+        Rule(name="hard_fail", description="", check=lambda _: False, severity="hard"),
+        Rule(name="soft_fail", description="", check=lambda _: False, severity="soft"),
+    ])
+    with pytest.raises(RuleViolation) as exc_info:
+        c.enforce({})
+    names = {v.rule.name for v in exc_info.value.violations}
+    assert "hard_fail" in names
+    assert "soft_fail" in names  # was silently discarded before this fix
+
+
+def test_check_unknown_stage_raises():
+    c = Constitution([Rule(name="x", description="", check=lambda _: True, stage="pre")])
+    with pytest.raises(ValueError, match="pots"):
+        c.check({}, stage="pots")
+
+
+def test_enforce_unknown_stage_raises():
+    c = Constitution([Rule(name="x", description="", check=lambda _: True)])
+    with pytest.raises(ValueError, match="psot"):
+        c.enforce({}, stage="psot")
+
+
+def test_duplicate_rule_runs_twice():
+    """Adding the same rule at two levels causes it to evaluate twice — known behavior."""
+    calls = []
+    rule = Rule(name="counter", description="", check=lambda _: calls.append(1) or True)
+    c = Constitution([rule, rule])
+    c.check({})
+    assert len(calls) == 2

@@ -157,7 +157,7 @@ def test_ormica_memory_db_auto_builds_sqlite(tmp_path: Path):
     org.memory.backend.close()
 
     org2 = Ormica("Acme", memory_db=str(path))
-    assert org2.remember("k") == "v"
+    assert org2.recall("k") == "v"
 
 
 def test_memory_db_and_memory_path_both_given_raises(tmp_path: Path):

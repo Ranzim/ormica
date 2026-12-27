@@ -14,7 +14,7 @@ inhibits impulses generated lower in the brain.
 """
 
 from .constitution import Constitution
-from .grounding import artifact_oracle, grounded, judge_oracle, sandbox_oracle
+from .grounding import artifact_oracle, grounded, judge_oracle, sandbox_oracle, strip_fence
 from .policy import ConstitutionPolicy
 from .rule import CheckResult, Rule, RulePredicate, RuleViolation, Violation
 from .verify import (
@@ -41,5 +41,6 @@ __all__ = [
     "must_contain",
     "must_match",
     "sandbox_oracle",
+    "strip_fence",
     "verifier",
 ]

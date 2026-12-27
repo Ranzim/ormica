@@ -14,6 +14,7 @@ from ormica.cortex import (
     grounded,
     judge_oracle,
     sandbox_oracle,
+    strip_fence,
 )
 
 posix = pytest.mark.skipif(os.name != "posix", reason="sandbox oracle needs POSIX")
@@ -108,3 +109,80 @@ def test_grounding_gives_up_when_never_correct():
     agent = Agent(node, MockBrain(reply_fn=lambda m: "print(0)"), constitution=con)
     with pytest.raises(VerificationFailed):
         agent.act("compute", max_verify_attempts=2)
+
+
+# --- strip_fence utility -------------------------------------------------------
+
+
+def test_strip_fence_removes_typed_fence():
+    assert strip_fence("```json\n{}\n```") == "{}"
+
+
+def test_strip_fence_removes_untyped_fence():
+    assert strip_fence("```\nhello\n```") == "hello"
+
+
+def test_strip_fence_passthrough_when_no_fence():
+    assert strip_fence('{"key": "value"}') == '{"key": "value"}'
+
+
+def test_strip_fence_handles_multiline_body():
+    text = "```python\nprint(1)\nprint(2)\n```"
+    assert strip_fence(text) == "print(1)\nprint(2)"
+
+
+# --- grounded() bare-bool oracle returns helpful message ----------------------
+
+
+def test_grounded_bare_false_includes_rule_name_in_reason():
+    """An oracle returning bare False must surface the rule name, not just 'check returned False'."""
+    oracle = lambda text, ctx: False  # noqa: E731 — intentional bare bool
+    rule = grounded(oracle, name="score_check")
+    v = rule.evaluate({"response": type("R", (), {"content": "..."})()})
+    assert v is not None
+    assert "score_check" in v.reason
+
+
+def test_grounded_bare_true_passes():
+    oracle = lambda text, ctx: True  # noqa: E731
+    rule = grounded(oracle, name="always_ok")
+    assert rule.evaluate({"response": type("R", (), {"content": "ok"})()}) is None
+
+
+def test_grounded_check_result_oracle_passes_through():
+    oracle = lambda text, ctx: CheckResult(False, "score field is missing")  # noqa: E731
+    rule = grounded(oracle, name="json_check")
+    v = rule.evaluate({"response": type("R", (), {"content": "{}"})()})
+    assert v is not None
+    assert "score field is missing" in v.reason
+
+
+# --- artifact_oracle strips code fences before parsing ----------------------
+
+
+def test_artifact_oracle_accepts_fenced_json():
+    """LLMs often wrap JSON in ```json ... ```. artifact_oracle should accept it."""
+    from ormica.artifact import ArtifactType
+    from ormica.cortex import artifact_oracle
+
+    Schema = ArtifactType("schema", {"name": str, "score": int})
+    oracle = artifact_oracle(Schema)
+
+    plain = oracle('{"name": "Acme", "score": 87}', {})
+    assert plain.ok is True
+
+    fenced = oracle('```json\n{"name": "Acme", "score": 87}\n```', {})
+    assert fenced.ok is True, fenced.reason
+
+
+def test_artifact_oracle_reports_missing_field():
+    """Error messages should name the missing field so the LLM knows what to fix."""
+    from ormica.artifact import ArtifactType
+    from ormica.cortex import artifact_oracle
+
+    Schema = ArtifactType("schema", {"name": str, "score": int})
+    oracle = artifact_oracle(Schema)
+
+    res = oracle('{"name": "Acme"}', {})
+    assert res.ok is False
+    assert "score" in res.reason

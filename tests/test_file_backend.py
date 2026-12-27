@@ -198,7 +198,7 @@ def test_ormica_memory_path_auto_builds_file_backend(tmp_path: Path):
 
     # New Ormica instance pointed at the same file sees the prior write.
     org2 = Ormica("Acme", memory_path=str(path))
-    assert org2.remember("k") == "v"
+    assert org2.recall("k") == "v"
 
 
 def test_ormica_explicit_memory_wins_over_memory_path(tmp_path: Path):

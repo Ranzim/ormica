@@ -492,7 +492,8 @@ def test_run_uses_mock_cortex_and_completes_tasks(tmp_path: Path, capsys):
     assert "[ok]" in text
 
 
-def test_run_unknown_target_reports_failure_and_exits_nonzero(tmp_path: Path, capsys):
+def test_run_unknown_target_reports_error_before_run(tmp_path: Path, capsys):
+    """An unknown dept name must surface as a clear pre-run error, not a silent task failure."""
     out = tmp_path / "ormica.yaml"
     cfg = OrmicaConfig(
         name="Acme",
@@ -502,10 +503,9 @@ def test_run_unknown_target_reports_failure_and_exits_nonzero(tmp_path: Path, ca
     save_config(cfg, out)
 
     rc = main(["run", "--config", str(out)])
-    assert rc == 2  # nonzero == at least one failure
-    out_text = capsys.readouterr().out
-    assert "failed=1" in out_text
-    assert "[fail]" in out_text
+    assert rc == 1  # pre-run configuration error
+    err_text = capsys.readouterr().err
+    assert "nonexistent_dept" in err_text
 
 
 def test_run_missing_config_errors(capsys, tmp_path: Path):

@@ -123,3 +123,81 @@ def test_governor_denies_spawn_once_shared_budget_spent():
     )
     with pytest.raises(SpawnDenied):
         org.spawn("sales")
+
+
+# --- edge cases and documented behavior ---------------------------------------
+
+
+def test_max_agents_zero_blocks_all_spawns():
+    """max_agents=0 denies everything — the root already occupies one slot."""
+    gov = BudgetGovernor(max_agents=0)
+    tree = Tree("HQ", policy=gov)
+    with pytest.raises(SpawnDenied):
+        tree.spawn(tree.root, "a")
+
+
+def test_max_agents_counts_root():
+    """max_agents=N includes the root; max_agents=1 means root-only, no children."""
+    gov = BudgetGovernor(max_agents=1)
+    tree = Tree("HQ", policy=gov)
+    with pytest.raises(SpawnDenied):
+        tree.spawn(tree.root, "a")
+    assert "max_agents=1" in gov.last_denial
+
+
+def test_max_agents_none_is_unlimited():
+    """max_agents=None (default) imposes no ceiling."""
+    gov = BudgetGovernor(max_agents=None)
+    tree = Tree("HQ", policy=gov)
+    for i in range(50):
+        tree.spawn(tree.root, f"a{i}")
+    assert gov.approved == 50
+
+
+def test_headroom_with_max_agents():
+    gov = BudgetGovernor(max_agents=4)  # root=1, so 3 slots remain
+    tree = Tree("HQ", policy=gov)
+    assert gov.headroom(tree.root) == 3
+    tree.spawn(tree.root, "a")
+    assert gov.headroom(tree.root) == 2
+
+
+def test_headroom_with_max_spawns():
+    gov = BudgetGovernor(max_spawns=5)
+    tree = Tree("HQ", policy=gov)
+    assert gov.headroom(tree.root) == 5
+    tree.spawn(tree.root, "a")
+    tree.spawn(tree.root, "b")
+    assert gov.headroom(tree.root) == 3
+
+
+def test_headroom_zero_when_budget_low():
+    budget = TokenBudget(limit=100, used=95)
+    gov = BudgetGovernor(budget=budget, reserve_tokens=10)  # remaining 5 <= 10
+    tree = Tree("HQ", policy=gov)
+    assert gov.headroom(tree.root) == 0
+
+
+def test_headroom_smallest_limit_wins():
+    """headroom returns the most constraining ceiling."""
+    budget = TokenBudget(limit=100, used=0)
+    gov = BudgetGovernor(max_agents=4, max_spawns=1, budget=budget)
+    tree = Tree("HQ", policy=gov)
+    # max_agents: 4 - 1(root) = 3 free; max_spawns: 1 - 0 = 1; budget: unlimited
+    assert gov.headroom(tree.root) == 1
+
+
+def test_approved_restarts_at_zero_on_new_instance():
+    """Recreating the governor resets approved — max_spawns starts fresh."""
+    gov1 = BudgetGovernor(max_spawns=2)
+    tree = Tree("HQ", policy=gov1)
+    tree.spawn(tree.root, "a")
+    tree.spawn(tree.root, "b")
+    assert gov1.approved == 2
+
+    # Swap in a fresh governor — the two already-created nodes are invisible to it.
+    gov2 = BudgetGovernor(max_spawns=2)
+    tree.policy = gov2  # swap the policy (for test purposes only)
+    tree.spawn(tree.root, "c")
+    tree.spawn(tree.root, "d")
+    assert gov2.approved == 2  # started from 0, not from 2

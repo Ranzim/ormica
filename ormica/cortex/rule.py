@@ -8,6 +8,9 @@ from typing import Callable, Optional, Union
 # and returns True if the action is allowed — or a richer :class:`CheckResult`.
 RulePredicate = Callable[[dict], Union[bool, "CheckResult"]]
 
+_VALID_STAGES = frozenset({"pre", "post", "verify", "spawn"})
+_VALID_SEVERITIES = frozenset({"hard", "soft"})
+
 
 @dataclass
 class CheckResult:
@@ -78,6 +81,18 @@ class Rule:
     stage: str = "pre"
     severity: str = "hard"  # "hard" | "soft"
 
+    def __post_init__(self) -> None:
+        if self.stage not in _VALID_STAGES:
+            raise ValueError(
+                f"Rule {self.name!r}: stage must be one of "
+                f"{sorted(_VALID_STAGES)}, got {self.stage!r}"
+            )
+        if self.severity not in _VALID_SEVERITIES:
+            raise ValueError(
+                f"Rule {self.name!r}: severity must be one of "
+                f"{sorted(_VALID_SEVERITIES)}, got {self.severity!r}"
+            )
+
     def evaluate(self, context: dict) -> Optional["Violation"]:
         try:
             result = self.check(context)
@@ -91,9 +106,21 @@ class Rule:
                 reason=result.reason or "check failed",
                 context={**context, "score": result.score},
             )
-        if result:
-            return None
-        return Violation(rule=self, reason="check returned False", context=context)
+        if isinstance(result, bool):
+            return None if result else Violation(
+                rule=self, reason="check returned False", context=context
+            )
+        # Unexpected type — fail safe rather than silently allowing.
+        # A dict like {"ok": False} is truthy, so the old `if result:` path
+        # would have passed it. We surface it as a violation instead.
+        return Violation(
+            rule=self,
+            reason=(
+                f"check returned an unexpected type {type(result).__name__!r} — "
+                f"expected True, False, or CheckResult"
+            ),
+            context=context,
+        )
 
 
 @dataclass

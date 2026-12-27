@@ -211,12 +211,13 @@ async def test_arun_uses_router_to_pick_per_node_cortex():
 
 
 @pytest.mark.asyncio
-async def test_arun_unknown_target_marks_task_failed():
+async def test_arun_unknown_target_raises_before_run():
+    """An unknown dept name must raise a clear ValueError before any task runs."""
+    import pytest
     org = Ormica("HQ")
     org.task("ghost", dept="nonexistent")
-    result = await org.arun(brain=AsyncMockBrain(replies=["never used"]))
-    assert result.failed == 1
-    assert "NodeNotFound" in org.tasks[0].error
+    with pytest.raises(ValueError, match="nonexistent"):
+        await org.arun(brain=AsyncMockBrain(replies=["never used"]))
 
 
 @pytest.mark.asyncio
