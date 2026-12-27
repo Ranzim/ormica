@@ -30,11 +30,14 @@ class Response:
     tokens_used: int = 0
     finish_reason: str = ""
     tool_calls: list = field(default_factory=list)  # list[ToolCall]
+    truncated: bool = False  # True = answer was cut off (hit max_tokens)
     raw: Any = field(default=None, repr=False)
 
     @property
     def wants_tools(self) -> bool:
-        return bool(self.tool_calls)
+        # Never execute tool calls from a truncated response — their arguments
+        # may be incomplete JSON, which would cause silent wrong behaviour.
+        return bool(self.tool_calls) and not self.truncated
 
 
 class BudgetExhausted(Exception):

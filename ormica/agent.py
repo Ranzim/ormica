@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
+import warnings
 from typing import Any, Optional, Union
+
+_logger = logging.getLogger(__name__)
 
 from .arbor import Node, NodeState
 from .brain import (
@@ -599,6 +603,12 @@ class Agent(_AgentBase):
                 self._record_think(list(history), system, tools, response)
                 if self.budget is not None:
                     self.budget.consume(response.tokens_used)
+                if response.truncated:
+                    warnings.warn(
+                        f"Agent {self.node.name!r}: response was cut off (hit max_tokens={max_tokens}). "
+                        f"Increase max_tokens to get the full answer.",
+                        stacklevel=2,
+                    )
                 if not response.wants_tools:
                     self._enforce_constitution_post(prompt, response)
                     if has_verify and not self._passed_verify(
@@ -727,6 +737,12 @@ class AsyncAgent(_AgentBase):
                 self._record_think(list(history), system, tools, response)
                 if self.budget is not None:
                     self.budget.consume(response.tokens_used)
+                if response.truncated:
+                    warnings.warn(
+                        f"Agent {self.node.name!r}: response was cut off (hit max_tokens={max_tokens}). "
+                        f"Increase max_tokens to get the full answer.",
+                        stacklevel=2,
+                    )
                 if not response.wants_tools:
                     self._enforce_constitution_post(prompt, response)
                     if has_verify and not self._passed_verify(

@@ -70,12 +70,14 @@ def _claude_response_to_internal(api_response: Any, model: str) -> Response:
             )
     usage = api_response.usage
     tokens_used = (usage.input_tokens or 0) + (usage.output_tokens or 0)
+    stop_reason = api_response.stop_reason or ""
     return Response(
         content="".join(text_parts),
         model=model,
         tokens_used=tokens_used,
-        finish_reason=api_response.stop_reason or "",
+        finish_reason=stop_reason,
         tool_calls=tool_calls,
+        truncated=stop_reason == "max_tokens",
         raw=api_response,
     )
 

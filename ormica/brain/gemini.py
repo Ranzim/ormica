@@ -141,6 +141,7 @@ def _gemini_response_to_internal(api_response: Any, model: str) -> Response:
         tokens_used=tokens_used,
         finish_reason=finish_reason,
         tool_calls=tool_calls,
+        truncated="MAX_TOKENS" in finish_reason,
         raw=api_response,
     )
 

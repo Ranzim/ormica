@@ -82,12 +82,14 @@ def _openai_response_to_internal(api_response: Any, model: str) -> Response:
         if usage is not None
         else 0
     )
+    finish_reason = choice.finish_reason or ""
     return Response(
         content=content,
         model=model,
         tokens_used=tokens_used,
-        finish_reason=choice.finish_reason or "",
+        finish_reason=finish_reason,
         tool_calls=tool_calls,
+        truncated=finish_reason == "length",
         raw=api_response,
     )
 
