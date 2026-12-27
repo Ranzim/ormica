@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional, Union
 from uuid import uuid4
 
 from .agent import Agent, AsyncAgent
-from .arbor import Node
+from .arbor import Node, NodeState
 from .artifact import Artifact, ArtifactType
 from .brain import AsyncBrain, Brain, Router
 from .observe import (
@@ -45,7 +45,7 @@ class Task:
     target: str = ""
     priority: str = "normal"
     id: str = field(default_factory=_new_id)
-    status: str = "pending"  # pending | running | done | failed
+    status: str = "pending"  # pending | running | done | failed | blocked | dead
     result: Optional[str] = None
     error: Optional[str] = None
     created_at: float = field(default_factory=time)
@@ -315,7 +315,7 @@ def _tally(queue: list[Task]) -> RunResult:
         result.tokens_used += getattr(t, "tokens_used", 0) or 0
         if t.status == "done":
             result.succeeded += 1
-        elif t.status in ("failed", "dead"):
+        elif t.status in ("failed", "dead", "blocked"):
             result.failed += 1
     return result
 
@@ -437,8 +437,13 @@ class TaskRunner:
             parent, role = node.parent, node.role
             if parent is None:
                 return                        # never respawn the root
+            old_meta = dict(node.meta)
+            old_tools = self.org.tools_for(node)
             self.org.prune(node)
-            self.org.spawn(name, under=parent, role=role)
+            new_node = self.org.spawn(name, under=parent, role=role)
+            new_node.meta.update(old_meta)
+            if old_tools:
+                self.org.give_tools(new_node, old_tools)
         except Exception:  # noqa: BLE001 — healing must never crash the run
             pass
 
@@ -548,6 +553,13 @@ class AsyncTaskRunner:
         self.on_task_start = on_task_start
         self.on_task_done = on_task_done
         self.heal = heal
+        # Tracks how many tasks are currently running against each node id.
+        # Used to avoid marking a node DONE while a second concurrent task
+        # is still running against it.
+        self._node_active: dict[str, int] = {}
+        # Serialises the pre-task budget exhaustion check so concurrent tasks
+        # cannot all pass "not exhausted" simultaneously and over-draw together.
+        self._budget_lock: asyncio.Lock = asyncio.Lock()
 
     async def run(self, tasks: list[Task]) -> RunResult:
         queue = _sorted_queue(tasks, self.max_tasks)
@@ -640,8 +652,13 @@ class AsyncTaskRunner:
             parent, role = node.parent, node.role
             if parent is None:
                 return
+            old_meta = dict(node.meta)
+            old_tools = self.org.tools_for(node)
             self.org.prune(node)
-            self.org.spawn(name, under=parent, role=role)
+            new_node = self.org.spawn(name, under=parent, role=role)
+            new_node.meta.update(old_meta)
+            if old_tools:
+                self.org.give_tools(new_node, old_tools)
         except Exception:  # noqa: BLE001 — healing must never crash the run
             pass
 
@@ -666,9 +683,23 @@ class AsyncTaskRunner:
 
         record_author = self.org.root
         tokens_used = 0
+        _active_node_id: Optional[str] = None  # set once we know which node runs
         try:
             node = _resolve_target(self.org, task.target)
+            _active_node_id = node.id
+            self._node_active[_active_node_id] = self._node_active.get(_active_node_id, 0) + 1
             record_author = node
+
+            # Budget gate: check exhaustion under a lock so concurrent tasks
+            # cannot all pass "not exhausted" simultaneously and over-draw.
+            if self.org.budget is not None:
+                async with self._budget_lock:
+                    if self.org.budget.exhausted:
+                        raise RuntimeError(
+                            f"BudgetExhausted: token budget exhausted before this task "
+                            f"started ({self.org.budget.used}/{self.org.budget.limit})"
+                        )
+
             brain = _brain_for(self.brain, node)
             agent = AsyncAgent(
                 node,
@@ -694,6 +725,16 @@ class AsyncTaskRunner:
             task.error = f"{type(exc).__name__}: {exc}"
             task.status = "failed"
         finally:
+            # Decrement active count; if other tasks are still running on this
+            # node, restore WORKING so the node does not appear idle/done early.
+            if _active_node_id is not None:
+                remaining = self._node_active.get(_active_node_id, 1) - 1
+                self._node_active[_active_node_id] = max(0, remaining)
+                if remaining > 0:
+                    try:
+                        self.org.tree.get(_active_node_id).state = NodeState.WORKING
+                    except Exception:
+                        pass
             _record_task(self.org, task, record_author)
             _maybe_auto_emit(self.org, task, record_author)
             _maybe_reinforce(self.org, task)
@@ -758,6 +799,22 @@ class AsyncDagRunner(AsyncTaskRunner):
         queue = _sorted_queue(tasks, self.max_tasks)
         _checkpoint_queue(self.org, queue)
         by_id = {t.id: t for t in queue}
+        # Validate cross-queue dependencies: a dep outside this queue must be
+        # already done, not silently skipped — otherwise the task runs without
+        # its prerequisite result.
+        all_by_id = {t.id: t for t in self.org.tasks}
+        for t in queue:
+            for dep_id in t.depends_on:
+                if dep_id not in by_id:
+                    dep = all_by_id.get(dep_id)
+                    dep_status = dep.status if dep is not None else "not found"
+                    if dep_status != "done":
+                        raise ValueError(
+                            f"Task {t.id!r} ({t.description!r}) depends on "
+                            f"{dep_id!r} which is not in this run's queue and "
+                            f"has status {dep_status!r}. Include it in the queue "
+                            f"or ensure it reached 'done' before this run."
+                        )
         # Only honor dependencies that point inside this queue.
         deps = {t.id: [d for d in t.depends_on if d in by_id] for t in queue}
         _detect_cycle(deps)
@@ -793,16 +850,16 @@ class AsyncDagRunner(AsyncTaskRunner):
                 tid = stack.pop()
                 if tid not in remaining or tid in launched:
                     continue
-                blocked = by_id[tid]
-                blocked.status = "failed"
-                blocked.error = f"skipped: prerequisite {failed_id} failed"
-                _record_task(self.org, blocked, self.org.root)
+                downstream = by_id[tid]
+                downstream.status = "blocked"
+                downstream.error = f"blocked: prerequisite {failed_id} failed"
+                _record_task(self.org, downstream, self.org.root)
                 self.org.events.emit(
                     TASK_FAILED,
                     source="runner",
                     task_id=tid,
-                    target=blocked.target,
-                    error=blocked.error,
+                    target=downstream.target,
+                    error=downstream.error,
                 )
                 remaining.discard(tid)
                 launched.add(tid)

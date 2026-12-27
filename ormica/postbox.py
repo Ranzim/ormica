@@ -341,7 +341,8 @@ class MessageToolBuilder:
             )
         try:
             msg = self.postbox.send(
-                self.node.id, rid, body, subject=subject
+                self.node.id, rid, body, subject=subject,
+                meta={"sender_name": self.node.name},
             )
         except Exception as exc:
             return self._refuse(

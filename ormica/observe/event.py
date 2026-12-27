@@ -20,6 +20,7 @@ VERIFY_FAILED = "verify.failed"
 MESSAGE_SENT = "message.sent"
 NODE_SPAWNED = "node.spawned"
 NODE_PRUNED = "node.pruned"
+TREE_RESTORED = "tree.restored"
 MEMORY_WRITE = "memory.write"
 MEMORY_READ = "memory.read"
 

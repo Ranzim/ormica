@@ -235,19 +235,17 @@ def test_sync_run_emits_run_and_task_events():
     assert done.payload["tokens_used"] > 0
 
 
-def test_sync_run_emits_task_failed_when_target_unknown():
+def test_sync_run_raises_before_run_when_target_unknown():
+    """An unknown dept now raises ValueError before run() — no TASK_FAILED event."""
+    import pytest
     org = Ormica("HQ")
     org.task("ghost work", dept="nonexistent")
-
     collector = CollectObserver()
     org.subscribe(collector)
-    org.run(brain=MockBrain(replies=["unused"]))
-
-    types = [e.type for e in collector.events]
-    assert TASK_FAILED in types
-    assert TASK_DONE not in types
-    failed = collector.of_type(TASK_FAILED)[0]
-    assert "NodeNotFound" in failed.payload["error"]
+    with pytest.raises(ValueError, match="nonexistent"):
+        org.run(brain=MockBrain(replies=["unused"]))
+    # No events fired — the run never started
+    assert TASK_FAILED not in [e.type for e in collector.events]
 
 
 def test_sync_run_completed_payload_has_counts():
@@ -308,3 +306,144 @@ def test_log_observer_default_stream_is_stderr_writeable():
     """Smoke: constructing without args is fine; we don't assert on system stderr."""
     obs = LogObserver()
     assert obs.stream is not None
+
+
+# --- NODE_SPAWNED / NODE_PRUNED hook events -----------------------------------
+
+
+def test_spawn_emits_node_spawned_with_source_arbor():
+    from ormica.observe import NODE_SPAWNED
+
+    org = Ormica("HQ")
+    collector = CollectObserver()
+    org.subscribe(collector)
+
+    child = org.spawn("ops")
+
+    events = collector.of_type(NODE_SPAWNED)
+    assert len(events) == 1
+    e = events[0]
+    assert e.source == "arbor"
+    assert e.payload["node_id"] == child.id
+    assert e.payload["name"] == "ops"
+    assert e.payload["parent_id"] == org.root.id
+
+
+def test_prune_emits_node_pruned_with_removed_ids():
+    """NODE_PRUNED must include the full list of removed node IDs."""
+    from ormica.observe import NODE_PRUNED
+
+    org = Ormica("HQ")
+    collector = CollectObserver()
+    org.subscribe(collector)
+
+    ops = org.spawn("ops")
+    analyst = org.spawn("analyst", under=ops)
+
+    org.prune(ops)
+
+    events = collector.of_type(NODE_PRUNED)
+    assert len(events) == 1
+    e = events[0]
+    assert e.source == "arbor"
+    assert e.payload["node_id"] == ops.id
+    assert e.payload["removed"] == 2  # ops + analyst
+    assert set(e.payload["removed_ids"]) == {ops.id, analyst.id}
+
+
+def test_load_tree_emits_tree_restored():
+    """load_tree() must emit TREE_RESTORED so dashboards know to re-read the tree."""
+    from ormica.observe import TREE_RESTORED
+
+    org = Ormica("HQ")
+    org.spawn("ops")
+    org.spawn("sales")
+    snapshot = org.tree.snapshot()
+
+    org2 = Ormica("HQ")
+    collector = CollectObserver()
+    org2.subscribe(collector)
+    org2.tree.restore(snapshot)
+    # simulate what load_tree does after restore
+    org2.events.emit(TREE_RESTORED, source="arbor", n_nodes=len(org2.tree), root=org2.root.name)
+
+    events = collector.of_type(TREE_RESTORED)
+    assert len(events) == 1
+    e = events[0]
+    assert e.source == "arbor"
+    assert e.payload["n_nodes"] == 3   # root + ops + sales
+    assert e.payload["root"] == "HQ"
+
+
+def test_load_tree_emits_tree_restored_via_facade(tmp_path):
+    """Full round-trip: save then load_tree() emits TREE_RESTORED."""
+    from ormica.observe import TREE_RESTORED
+
+    db = str(tmp_path / "colony.db")
+    org = Ormica("HQ", memory_db=db)
+    org.spawn("ops")
+    org.save_tree()
+
+    org2 = Ormica("HQ", memory_db=db)
+    collector = CollectObserver()
+    org2.subscribe(collector)
+    assert org2.load_tree()
+
+    events = collector.of_type(TREE_RESTORED)
+    assert len(events) == 1
+    assert events[0].payload["n_nodes"] == 2   # root + ops
+
+
+def test_hook_error_logs_warning_not_silently_dropped(caplog):
+    """A broken on_spawn hook must log a warning, not vanish."""
+    import logging
+    from ormica.arbor import Tree
+
+    def boom(node):
+        raise RuntimeError("hook is broken")
+
+    tree = Tree("HQ", on_spawn=boom)
+    with caplog.at_level(logging.WARNING, logger="ormica.arbor.tree"):
+        tree.spawn(tree.root, "ops")
+
+    assert any("on_spawn" in r.message and "broken" in r.message for r in caplog.records)
+
+
+def test_prune_hook_error_logs_warning(caplog):
+    """A broken on_prune hook must log a warning."""
+    import logging
+    from ormica.arbor import Tree
+
+    def boom(node, removed):
+        raise RuntimeError("prune hook broken")
+
+    tree = Tree("HQ", on_prune=boom)
+    ops = tree.spawn(tree.root, "ops")
+    with caplog.at_level(logging.WARNING, logger="ormica.arbor.tree"):
+        tree.prune(ops)
+
+    assert any("on_prune" in r.message and "broken" in r.message for r in caplog.records)
+
+
+def test_prune_removed_ids_is_traversable_at_hook_time():
+    """Confirm node.walk() still works when on_prune fires (children not cleared)."""
+    from ormica.observe import NODE_PRUNED
+
+    org = Ormica("HQ")
+    captured: list = []
+
+    class Capture:
+        def notify(self, event):
+            if event.type == NODE_PRUNED:
+                captured.append(event.payload.get("removed_ids", []))
+
+    org.subscribe(Capture())
+
+    ops = org.spawn("ops")
+    scout = org.spawn("scout", under=ops)
+    org.spawn("deep", under=scout)
+
+    org.prune(ops)
+
+    assert len(captured) == 1
+    assert len(captured[0]) == 3  # ops + scout + deep

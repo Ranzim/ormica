@@ -11,6 +11,11 @@ ParentRef = Union[Node, str, None]
 NodeRef = Union[Node, str]
 
 
+def _tool_name(t: Any) -> Optional[str]:
+    """Return the LLM-visible name of a tool, or None if not determinable."""
+    return getattr(t, "name", None) or getattr(t, "__name__", None)
+
+
 class Ormica:
     """A self-organizing colony — root node, shared memory, signals, permission chain.
 
@@ -124,6 +129,10 @@ class Ormica:
         # Persistent learner for ambient learning (org.dispatch). Lazy so the
         # cost is zero unless you use it; its pheromone lives in self.signals.
         self._learner: Any = None
+        # Auto-save the tree after run()/arun() when a durable backend was
+        # configured. Users who pass memory_db/memory_path expect persistence;
+        # making save_tree() a separate call is an easy footgun.
+        self._auto_save_tree: bool = bool(memory_db or memory_path)
 
     def _emit_spawn(self, node) -> None:
         """Tree hook: announce a new node on the bus (live-view / audit)."""
@@ -151,6 +160,7 @@ class Ormica:
             node_id=node.id,
             name=node.name,
             removed=removed,
+            removed_ids=[n.id for n in node.walk()],
         )
 
     def subscribe(self, observer) -> None:
@@ -217,7 +227,26 @@ class Ormica:
         return [n for n in self.tree.walk() if n.name == name]
 
     def prune(self, node: NodeRef) -> int:
-        return self.tree.prune(self._resolve_node(node))
+        """Remove ``node`` and its entire subtree from the colony.
+
+        Also cancels any pending or running tasks that targeted a removed agent
+        and cleans up their tool registrations. Tasks that were already done or
+        failed are left in the queue (they carry historical results).
+        """
+        n = self._resolve_node(node)
+        # Collect before the prune — the subtree won't be walkable after removal
+        removed_names = {m.name for m in n.walk()}
+        removed_ids = {m.id for m in n.walk()}
+        result = self.tree.prune(n)
+        # Cancel pending/running tasks that have nowhere to go
+        for t in self._tasks:
+            if t.status in ("pending", "running") and t.target in removed_names:
+                t.status = "failed"
+                t.error = f"target agent {t.target!r} was pruned before this task ran"
+        # Remove orphaned per-node tool registrations
+        for nid in removed_ids:
+            self._node_tools.pop(nid, None)
+        return result
 
     def solve(
         self,
@@ -386,13 +415,21 @@ class Ormica:
         alongside any ``emit_signal`` / ``send_message`` tools it declared —
         so a node can e.g. run code in the sandbox or hit an external API.
         ``target`` is a Node or a department name. Returns the nodes affected.
+
+        Calling this twice with the same tool is safe — duplicates are ignored
+        by name so the LLM API never receives two tools with the same schema name.
         """
         if isinstance(target, Node):
             nodes = [target]
         else:
             nodes = self.find_all(target) or [self.find(target)]
         for node in nodes:
-            self._node_tools.setdefault(node.id, []).extend(tools)
+            existing = self._node_tools.setdefault(node.id, [])
+            existing_names = {_tool_name(t) for t in existing}
+            for t in tools:
+                if _tool_name(t) not in existing_names:
+                    existing.append(t)
+                    existing_names.add(_tool_name(t))
         return nodes
 
     def tools_for(self, target: NodeRef) -> list:
@@ -428,11 +465,25 @@ class Ormica:
         policy and observation hooks already wired on this colony. Returns
         ``True`` if a checkpoint was found and loaded, ``False`` if there was
         nothing to restore.
+
+        Emits ``TREE_RESTORED`` so dashboards know to re-read the tree.
+        Spawn/prune hooks do not fire for the reloaded nodes — restoring an
+        existing colony is not new growth. Observers that build state from
+        ``NODE_SPAWNED`` events should listen for ``TREE_RESTORED`` and
+        enumerate ``list(org)`` at that point.
         """
         snapshot = self.memory.get(key)
         if not snapshot:
             return False
         self.tree.restore(snapshot)
+        from ormica.observe import TREE_RESTORED
+
+        self.events.emit(
+            TREE_RESTORED,
+            source="arbor",
+            n_nodes=len(self.tree),
+            root=self.root.name,
+        )
         return True
 
     def load_tasks(self) -> list:
@@ -462,11 +513,18 @@ class Ormica:
         are reset to ``pending`` and re-run. Set ``retry_failed=True`` to also
         re-run tasks that previously ``failed``. Accepts the same keyword
         arguments as :meth:`run`.
+
+        **At-least-once semantics.** A task marked ``running`` at crash time is
+        assumed incomplete and will run again. If that task had already produced
+        a side effect (sent an email, written to a database, charged a card),
+        it may happen a second time. Make tasks idempotent — check-then-act,
+        upsert instead of insert, use idempotency keys on external APIs — if
+        running them twice would cause harm.
         """
         for task in self.load_tasks():
             if task.status == "running":
                 task.status = "pending"
-            elif task.status == "failed" and retry_failed:
+            elif task.status in ("failed", "blocked") and retry_failed:
                 task.status = "pending"
                 task.error = None
         return self.run(brain=brain, **run_kwargs)
@@ -531,6 +589,7 @@ class Ormica:
             )
         if isinstance(brain, Router):
             brain.warn_unmatched(self.tree)
+        self._validate_task_targets(self.pending_tasks())
         from ormica.runtime import TaskRunner
 
         runner = TaskRunner(
@@ -543,6 +602,8 @@ class Ormica:
         )
         result = runner.run(self.pending_tasks())
         self._maybe_evaporate()
+        if self._auto_save_tree:
+            self.save_tree()
         return result
 
     @property
@@ -608,6 +669,7 @@ class Ormica:
             )
         if isinstance(brain, Router):
             brain.warn_unmatched(self.tree)
+        self._validate_task_targets(self.pending_tasks())
         from ormica.runtime import AsyncTaskRunner
 
         runner = AsyncTaskRunner(
@@ -621,6 +683,8 @@ class Ormica:
         )
         result = await runner.run(self.pending_tasks())
         self._maybe_evaporate()
+        if self._auto_save_tree:
+            self.save_tree()
         return result
 
     @property
@@ -745,17 +809,31 @@ class Ormica:
         value: Any,
         *,
         by: Optional[NodeRef] = None,
+        author: Optional[NodeRef] = None,
         ttl: Optional[float] = None,
         meta: Optional[dict] = None,
     ) -> Entry:
-        author = self._id_of(by) if by is not None else self.root.id
-        return self.memory.write(key, value, author=author, ttl=ttl, meta=meta)
+        """Write ``value`` under ``key`` in shared memory.
+
+        ``by`` / ``author`` (synonyms) set who the entry is attributed to.
+        Defaults to the root node when neither is supplied.
+        """
+        if by is not None and author is not None:
+            raise ValueError("pass by= or author=, not both")
+        who = by if by is not None else author
+        resolved = self._id_of(who) if who is not None else self.root.id
+        return self.memory.write(key, value, author=resolved, ttl=ttl, meta=meta)
 
     def read(self, key: str) -> Optional[Entry]:
         return self.memory.read(key)
 
-    def remember(self, key: str, default: Any = None) -> Any:
-        """Value-only shortcut over :meth:`Mycelium.get`."""
+    def recall(self, key: str, default: Any = None) -> Any:
+        """Value-only shortcut over :meth:`Mycelium.get` — reads a stored value.
+
+        Named ``recall`` to distinguish it from :meth:`~ormica.Agent.remember`,
+        which *writes* a value. Using the same name for opposite operations would
+        be confusing; ``recall`` / ``remember`` follows the read / write split.
+        """
         return self.memory.get(key, default=default)
 
     def scope(self, node: NodeRef) -> Scope:
@@ -852,3 +930,46 @@ class Ormica:
     @staticmethod
     def _id_of(ref: NodeRef) -> str:
         return ref.id if isinstance(ref, Node) else ref
+
+    def _validate_task_targets(self, tasks: list) -> None:
+        """Raise ValueError before a run if tasks are mis-configured.
+
+        Two checks:
+
+        1. ``depends_on`` is set — ``run()``/``arun()`` sort by priority only
+           and silently ignore dependencies. Use ``arun_dag()`` for DAG runs.
+
+        2. Unknown ``target``/``dept`` — a typo surfaces here as a clear error
+           with a suggestion, not a silent task failure mid-run.
+        """
+        import difflib
+
+        # Check 1: depends_on with a non-dag runner
+        dep_tasks = [t for t in tasks if t.depends_on]
+        if dep_tasks:
+            raise ValueError(
+                f"run()/arun() do not honor depends_on — "
+                f"{len(dep_tasks)} task(s) declare dependencies. "
+                f"Use arun_dag() to run a task DAG in dependency order.\n"
+                f"Tasks with dependencies: "
+                + ", ".join(repr(t.description) for t in dep_tasks[:3])
+                + (" …" if len(dep_tasks) > 3 else "")
+            )
+
+        # Check 2: unknown target/dept
+        known = {n.name for n in self.tree.walk()} | {
+            n.role for n in self.tree.walk() if n.role
+        }
+        bad = [t for t in tasks if t.target and t.target not in known]
+        if not bad:
+            return
+        messages = []
+        for t in bad:
+            hint = difflib.get_close_matches(t.target, known, n=1, cutoff=0.6)
+            suggestion = f" — did you mean {hint[0]!r}?" if hint else ""
+            messages.append(f"  {t.description!r} → target={t.target!r}{suggestion}")
+        raise ValueError(
+            f"run() aborted: {len(bad)} task(s) target an agent that doesn't exist:\n"
+            + "\n".join(messages)
+            + f"\nKnown agents: {sorted(known)}"
+        )

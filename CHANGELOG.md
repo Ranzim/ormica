@@ -6,6 +6,71 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+Audit of Layers 0–7: every real bug found across the hook system, three runners,
+and the postbox is fixed and test-covered. 1084 tests, all green.
+
+### Fixed
+
+#### Hook system (`arbor/tree.py`, `core.py`, `observe/`)
+
+- **`_emit_prune()` missing `removed_ids`** — `NODE_PRUNED` now carries
+  `removed_ids=[n.id for n in node.walk()]` so dashboard and observer callbacks
+  know which nodes left the tree, not just the root of the pruned subtree.
+- **`load_tree()` missing `TREE_RESTORED` event** — after `tree.restore(snapshot)`
+  the facade now emits `TREE_RESTORED` (new event constant in `ormica.observe`)
+  with `n_nodes` and `root` payload. Dashboards and observers can subscribe and
+  re-read the tree instead of holding stale state.
+- **Silent hook errors** — bare `pass` in `on_spawn` / `on_prune` exception
+  handlers is replaced with `logging.warning`, so a buggy hook surfaces a
+  traceback-free one-liner to the application log instead of vanishing silently.
+
+#### Runners (`runtime.py`)
+
+- **Dep outside DAG queue silently skipped** — `AsyncDagRunner.run()` now
+  validates every task's `depends_on` entries before building the internal
+  graph. If a dependency is not in the current run's queue and is not `done`,
+  a `ValueError` is raised immediately with the dep id and its current status,
+  instead of silently treating it as satisfied.
+- **`"blocked"` vs `"failed"` status** — downstream tasks that never ran because
+  a prerequisite failed now get `status="blocked"` and
+  `error="blocked: prerequisite <id> failed"`, distinct from `"failed"` (task
+  ran and raised). `RunResult._tally()` counts `"blocked"` as failed in the
+  summary. `resume(retry_failed=True)` resets `"blocked"` alongside `"failed"`.
+- **Respawn loses `meta` and tools** — `HealingPolicy` respawn in both
+  `TaskRunner` and `AsyncTaskRunner` now captures `node.meta` and
+  `org.tools_for(node)` before pruning, then restores them on the new node via
+  `new_node.meta.update(old_meta)` and `org.give_tools(new_node, old_tools)`.
+  Previously a respawned node silently shed all configuration.
+- **Node state race with concurrent tasks** — `AsyncTaskRunner` tracks a
+  `_node_active: dict[str, int]` counter per node. When a task finishes but
+  other tasks are still running on the same node, the node's state is kept
+  `WORKING` instead of being flipped to `DONE` prematurely.
+- **Budget exhaustion race** — the pre-task budget check in `AsyncTaskRunner`
+  is now serialized under `_budget_lock: asyncio.Lock`. Without the lock, N
+  concurrent tasks could all see "not exhausted" simultaneously and all
+  proceed, over-drawing the budget.
+
+#### Postbox / agent inbox (`agent.py`, `postbox.py`)
+
+- **Inbox messages never reached the LLM** — `act()`, `act_with_tools()`,
+  and their async equivalents never read the agent's inbox before building the
+  LLM prompt. Messages sent via `Agent.send()` or the `send_message` tool
+  were permanently ignored by the receiver. Fixed by adding `_drain_inbox()`
+  to `_AgentBase`: called once at the top of each act variant, it fetches
+  unread messages (marking them read immediately so they don't repeat on
+  verify retries) and prepends them as a formatted block to the string prompt.
+- **Sender shown as UUID** — `Agent.send()` and `MessageToolBuilder.__call__()`
+  now store `meta={"sender_name": node.name}` on every outbound message.
+  `_drain_inbox()` reads `meta["sender_name"]` so the receiver sees `"alice"`,
+  not a hex node id.
+
+### Test coverage
+
+- **1084 tests**, up from 1071 before this audit cycle.
+- New files / additions: `test_observe.py` (hook + TREE_RESTORED tests),
+  `test_dag_runner.py` (9 new runner tests), `test_postbox.py` (5 new inbox
+  tests).
+
 ## [0.12.0] — 2026-12-24
 
 Any brain, one call. Cross-brain tool-calling is now a verified guarantee.
@@ -593,7 +658,7 @@ Initial public release. All four functional pillars + runtime + CLI working end-
 
 ---
 
-[Unreleased]: https://github.com/Ranzim/ormica/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/Ranzim/ormica/compare/v0.12.0...HEAD
 [0.11.1]: https://github.com/Ranzim/ormica/releases/tag/v0.11.1
 [0.11.0]: https://github.com/Ranzim/ormica/releases/tag/v0.11.0
 [0.10.1]: https://github.com/Ranzim/ormica/releases/tag/v0.10.1

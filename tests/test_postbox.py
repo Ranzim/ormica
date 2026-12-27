@@ -148,3 +148,110 @@ def test_org_send_and_inbox_by_department_name():
     got = org.inbox(dst)
     assert len(got) == 1
     assert got[0].body == "sync up on the launch"
+
+
+# --- inbox reaches the agent's prompt -----------------------------------------
+
+
+def test_inbox_messages_appear_in_act_prompt():
+    """Messages sent to an agent must surface in its prompt, not be silently ignored."""
+    alice, bob, a_node, b_node = _two_agents()
+    alice.send(b_node, "please summarise the Q3 numbers", subject="Q3")
+
+    seen_prompt: list[str] = []
+
+    def capture(messages, **_kw):
+        seen_prompt.append(messages[-1].content if isinstance(messages, list) else messages)
+        return "done"
+
+    bob.brain = MockBrain(reply_fn=capture)
+    bob.act("your task")
+
+    assert seen_prompt, "brain was never called"
+    combined = seen_prompt[0]
+    assert "please summarise the Q3 numbers" in combined
+    assert "Q3" in combined        # subject line
+    assert "your task" in combined # original task still present
+
+
+def test_inbox_messages_appear_in_act_with_tools_prompt():
+    """Same guarantee for act_with_tools — messages prefix the tool-loop history."""
+
+    alice, bob, a_node, b_node = _two_agents()
+    alice.send(b_node, "urgent: check inventory", subject="inventory")
+
+    seen_first_user: list[str] = []
+    calls = [0]
+
+    def capture(messages, **_kw):
+        if calls[0] == 0:
+            user_msgs = [m for m in messages if m.role == "user"] if isinstance(messages, list) else []
+            if user_msgs:
+                seen_first_user.append(user_msgs[0].content)
+        calls[0] += 1
+        return "done"
+
+    from ormica.brain import Tool
+    dummy = Tool(name="noop", description="does nothing", fn=lambda: "ok",
+                 schema={"type": "object", "properties": {}, "required": []})
+    bob.brain = MockBrain(reply_fn=capture)
+    bob.act_with_tools("your task", tools=[dummy])
+
+    assert seen_first_user, "brain was never called"
+    assert "urgent: check inventory" in seen_first_user[0]
+    assert "your task" in seen_first_user[0]
+
+
+def test_inbox_messages_marked_read_after_act():
+    """Messages drained by act() must be marked read — no double-delivery on retry."""
+    alice, bob, a_node, b_node = _two_agents()
+    alice.send(b_node, "first message")
+
+    bob.act("do something")
+
+    assert bob.unread() == []
+
+
+def test_messages_do_not_repeat_on_verify_retry():
+    """On a verify retry the inbox is already drained — messages must not repeat."""
+    from ormica.cortex import Constitution, Rule
+
+    alice, bob, a_node, b_node = _two_agents()
+    alice.send(b_node, "context: use metric units")
+
+    prompt_calls: list[str] = []
+    attempts = [0]
+
+    def brain_fn(messages, **_kw):
+        text = messages if isinstance(messages, str) else (
+            next((m.content for m in reversed(messages) if m.role == "user"), "")
+        )
+        prompt_calls.append(text)
+        attempts[0] += 1
+        # Fail verify on first attempt, pass on second
+        return "bad" if attempts[0] == 1 else "good"
+
+    # A verify rule that rejects "bad"
+    rule = Rule(
+        name="must_say_good",
+        description="Response must not contain 'bad'",
+        stage="verify",
+        severity="hard",
+        check=lambda ctx: "bad" not in getattr(ctx.get("response"), "content", ""),
+    )
+    bob.constitution = Constitution([rule])
+    bob.brain = MockBrain(reply_fn=brain_fn)
+    bob.act("the task")
+
+    # First call should have the inbox message; second (retry) should not repeat it
+    assert "context: use metric units" in prompt_calls[0]
+    assert len(prompt_calls) == 2
+    assert "context: use metric units" not in prompt_calls[1]
+
+
+def test_send_stores_sender_name_in_meta():
+    """Sender name must be stored in meta so the receiver sees a name, not a UUID."""
+    alice, bob, a_node, b_node = _two_agents()
+    alice.send(b_node, "hi")
+    msg = bob.inbox()[0]
+    assert msg.meta.get("sender_name") == a_node.name

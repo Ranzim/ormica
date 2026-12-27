@@ -149,7 +149,7 @@ async def test_failed_prerequisite_blocks_dependents():
     result = await org.arun_dag(brain=AsyncMockBrain(reply_fn=fail))
     statuses = {t.id: t.status for t in org._tasks}
     assert statuses["root"] == "failed"
-    assert statuses["child"] == "failed"  # skipped, not run
+    assert statuses["child"] == "blocked"  # downstream of failed dep, not run
     assert "prerequisite" in org._tasks[1].error
     assert result.succeeded == 0
 
@@ -178,7 +178,7 @@ async def test_sibling_of_failed_task_still_runs():
     )
     statuses = {t.id: t.status for t in org._tasks}
     assert statuses["a"] == "failed"
-    assert statuses["b"] == "failed"  # blocked
+    assert statuses["b"] == "blocked"  # downstream of a, never ran
     assert statuses["c"] == "done"    # independent, ran anyway
 
 
@@ -263,3 +263,212 @@ async def test_plan_enqueue_arun_dag_end_to_end():
     )
     assert result.succeeded == 2
     assert order == ["gather", "summarize"]
+
+
+# --- fix 1: dep outside queue must be done ------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_arun_dag_raises_when_outside_dep_is_not_done():
+    """A dep outside the current queue that is not 'done' → ValueError."""
+    org = _dag_org()
+    # dep0 is "failed" (a previous run crashed) — only down1 is pending
+    failed_dep = Task(description="step 0", id="dep0", status="failed", error="boom")
+    downstream = Task(description="step 1", id="down1", depends_on=["dep0"])
+    org._tasks = [failed_dep, downstream]
+    # dep0 is not pending so it won't be in the queue; down1 is pending
+    with pytest.raises(ValueError, match="dep0"):
+        await org.arun_dag(brain=AsyncMockBrain(reply_fn=lambda _: "ok"))
+
+
+@pytest.mark.asyncio
+async def test_arun_dag_allows_outside_dep_that_is_done():
+    """A dep not in the current queue that is already done → runs fine."""
+    org = _dag_org()
+    finished = Task(description="step 0", id="dep0", status="done", result="x")
+    downstream = Task(description="step 1", id="down1", depends_on=["dep0"])
+    org._tasks = [finished, downstream]
+    # Only queue the downstream
+    result = await org.arun_dag(
+        brain=AsyncMockBrain(reply_fn=lambda _: "ok"),
+        max_tasks=1,  # dep0 not in queue — but it's done, so fine
+    )
+    assert result.succeeded == 1
+
+
+# --- fix 2: blocked status is distinct from failed ----------------------------
+
+
+@pytest.mark.asyncio
+async def test_downstream_of_failed_task_is_blocked_not_failed():
+    """A task that never ran because its dep failed must have status 'blocked'."""
+    org = _dag_org()
+    org._tasks = [
+        Task(description="A", id="a"),
+        Task(description="B", id="b", depends_on=["a"]),
+    ]
+
+    async def boom(_messages):
+        raise RuntimeError("always fails")
+
+    result = await org.arun_dag(brain=AsyncMockBrain(reply_fn=boom))
+    statuses = {t.id: t.status for t in org._tasks}
+    assert statuses["a"] == "failed"
+    assert statuses["b"] == "blocked"
+    assert "blocked" in org._tasks[1].error
+    # blocked counts as failed in the summary
+    assert result.failed == 2
+    assert result.succeeded == 0
+
+
+def test_resume_resets_blocked_when_retry_failed(tmp_path):
+    """resume(retry_failed=True) must reset blocked tasks to pending and re-run them."""
+    from ormica.brain import MockBrain
+    from ormica.runtime import _record_task
+
+    db = str(tmp_path / "run.db")
+    org = Ormica("HQ", memory_db=db)
+    # Simulate a previous run: A failed, B was blocked (no depends_on so
+    # resume()'s run() won't complain), C already done.
+    t_fail = Task(description="A", id="a_id", status="failed", error="boom")
+    t_block = Task(description="B", id="b_id",
+                   status="blocked", error="blocked: prerequisite a_id failed")
+    t_done = Task(description="C", id="c_id", status="done", result="ok")
+    for t in (t_fail, t_block, t_done):
+        _record_task(org, t, org.root)
+
+    org2 = Ormica("HQ", memory_db=db)
+    org2.resume(brain=MockBrain(replies=["fixed", "ran"]), retry_failed=True)
+
+    statuses = {t.id: t.status for t in org2.tasks}
+    assert statuses["a_id"] == "done"
+    assert statuses["b_id"] == "done"
+    assert statuses["c_id"] == "done"  # untouched
+
+
+# --- fix 3: respawn preserves meta and tools ----------------------------------
+
+
+def test_respawn_copies_meta():
+    """A respawned node must inherit the original node's meta."""
+    from ormica.healing import HealingPolicy
+    from ormica.brain import MockBrain
+
+    def boom(_messages):
+        raise RuntimeError("always fails")
+
+    org = Ormica("HQ")
+    worker = org.spawn("worker")
+    worker.meta["emit_tool_config"] = {"topic": "alerts", "max_per_task": 3}
+    worker.meta["custom_flag"] = True
+
+    policy = HealingPolicy(
+        max_retries=0, circuit_threshold=1, reroute=False, respawn=True,
+        circuit_cooldown=0.0,
+    )
+    org.task("do it", dept="worker")
+    org.run(brain=MockBrain(reply_fn=boom), heal=policy)
+
+    new_worker = org.find("worker")
+    assert new_worker is not worker                   # was respawned
+    assert new_worker.meta.get("emit_tool_config") == {"topic": "alerts", "max_per_task": 3}
+    assert new_worker.meta.get("custom_flag") is True
+
+
+def test_respawn_reregisters_tools():
+    """A respawned node must get its tools back."""
+    from ormica.healing import HealingPolicy
+    from ormica.brain import MockBrain, tool
+
+    def boom(_messages):
+        raise RuntimeError("always fails")
+
+    @tool
+    def ping() -> str:
+        """Ping."""
+        return "pong"
+
+    org = Ormica("HQ")
+    worker = org.spawn("worker")
+    org.give_tools(worker, [ping])
+    assert len(org.tools_for(worker)) == 1
+
+    policy = HealingPolicy(
+        max_retries=0, circuit_threshold=1, reroute=False, respawn=True,
+        circuit_cooldown=0.0,
+    )
+    org.task("do it", dept="worker")
+    org.run(brain=MockBrain(reply_fn=boom), heal=policy)
+
+    new_worker = org.find("worker")
+    assert new_worker is not worker
+    assert len(org.tools_for(new_worker)) == 1
+
+
+# --- fix 4: node state stays WORKING while second concurrent task runs ---------
+
+
+@pytest.mark.asyncio
+async def test_node_stays_working_while_two_tasks_run_concurrently():
+    """Node state must remain WORKING until the last of its concurrent tasks finishes."""
+    import asyncio
+    from ormica.arbor import NodeState
+
+    org = Ormica("HQ")
+    worker = org.spawn("worker")
+
+    states_at_first_finish: list[str] = []
+    t2_running = asyncio.Event()
+
+    async def impl(messages):
+        text = messages[-1].content
+        if "first" in text:
+            # Wait until t2 has signalled it's in-flight, then return fast.
+            # Both tasks have already incremented _node_active by this point.
+            await t2_running.wait()
+            return "first done"
+        else:
+            t2_running.set()           # t2 is now running
+            await asyncio.sleep(0.1)   # stay running while t1 finishes
+            return "second done"
+
+    org._tasks = [
+        Task(description="first task", target="worker", id="t1"),
+        Task(description="second task", target="worker", id="t2"),
+    ]
+
+    def capture_on_done(task):
+        if task.id == "t1":
+            states_at_first_finish.append(worker.state.value)
+
+    result = await org.arun(
+        brain=AsyncMockBrain(reply_fn=impl),
+        on_task_done=capture_on_done,
+    )
+
+    assert result.succeeded == 2
+    # When first task finished, second was still running — node must be WORKING
+    assert states_at_first_finish == ["working"]
+
+
+# --- fix 5: budget lock prevents over-draw ------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_budget_exhausted_before_task_start_fails_gracefully():
+    """When budget is exhausted, tasks that haven't started yet must fail cleanly."""
+    from ormica.brain.types import TokenBudget
+
+    budget = TokenBudget(limit=1, used=1)   # already exhausted
+    org = Ormica("HQ", budget=budget)
+    org.task("task A")
+    org.task("task B")
+
+    result = await org.arun(brain=AsyncMockBrain(replies=["ok", "ok"]))
+
+    # Both tasks should fail with a budget error — not silently produce results
+    assert result.succeeded == 0
+    assert result.failed == 2
+    for t in org.tasks:
+        assert t.status == "failed"
+        assert "BudgetExhausted" in t.error

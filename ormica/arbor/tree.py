@@ -1,7 +1,10 @@
 """The Tree (arbor) — container, growth rules, and traversal."""
 from __future__ import annotations
 
+import logging
 from typing import Callable, Iterator, Optional
+
+_log = logging.getLogger(__name__)
 
 from .branch import Branch
 from .exceptions import ArborError, DuplicateName, MaxDepthExceeded, NodeNotFound, SpawnDenied
@@ -66,8 +69,8 @@ class Tree:
         if self.on_spawn is not None:
             try:
                 self.on_spawn(child)
-            except Exception:  # noqa: BLE001 — observation must not break growth
-                pass
+            except Exception as exc:  # noqa: BLE001 — observation must not break growth
+                _log.warning("on_spawn hook raised for %r: %s: %s", child.name, type(exc).__name__, exc)
         return child
 
     def prune(self, node: Node) -> int:
@@ -90,8 +93,8 @@ class Tree:
         if self.on_prune is not None:
             try:
                 self.on_prune(node, removed)
-            except Exception:  # noqa: BLE001 — observation must not break pruning
-                pass
+            except Exception as exc:  # noqa: BLE001 — observation must not break pruning
+                _log.warning("on_prune hook raised for %r: %s: %s", node.name, type(exc).__name__, exc)
         return removed
 
     def get(self, node_id: str) -> Node:

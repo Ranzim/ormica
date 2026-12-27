@@ -519,7 +519,8 @@ class _AgentBase:
         if box is None:
             return None
         msg = box.send(
-            self.node.id, to, body, subject=subject, in_reply_to=in_reply_to
+            self.node.id, to, body, subject=subject, in_reply_to=in_reply_to,
+            meta={"sender_name": self.node.name},
         )
         if self.events is not None:
             from .observe import MESSAGE_SENT
@@ -553,6 +554,38 @@ class _AgentBase:
         box = self._postbox()
         return [] if box is None else box.fetch(self.node.id)
 
+    def _drain_inbox(self, prompt: "Prompt") -> "Prompt":
+        """Fetch unread messages and prepend them to a string prompt.
+
+        Called once at the top of act()/act_with_tools() so messages surface
+        on the first LLM call and are marked read before verify retries —
+        they won't repeat. Non-string prompts (custom list-of-Message
+        histories) are returned unchanged; callers who build those handle
+        inbox injection themselves.
+        """
+        if self.memory is None:
+            return prompt
+        box = self._postbox()
+        if box is None:
+            return prompt
+        msgs = box.fetch(self.node.id)   # unread only, marks them read
+        if not msgs or not isinstance(prompt, str):
+            return prompt
+        n = len(msgs)
+        lines = [f"You have {n} unread message{'s' if n > 1 else ''}:", ""]
+        for m in msgs:
+            name = m.meta.get("sender_name") or m.sender
+            header = f"From: {name}"
+            if m.subject:
+                header += f"  |  Subject: {m.subject}"
+            lines.append(header)
+            lines.append(m.body)
+            lines.append("")
+        lines.append("---")
+        lines.append("")
+        lines.append(prompt)
+        return "\n".join(lines)
+
 
 class Agent(_AgentBase):
     """A thinking entity in the colony — sync.
@@ -578,7 +611,7 @@ class Agent(_AgentBase):
         system = self._compose_system(prompt)
         self.node.state = NodeState.WORKING
         has_verify = self._has_verify_rules()
-        attempt_prompt: Prompt = prompt
+        attempt_prompt: Prompt = self._drain_inbox(prompt)
         try:
             for attempt in range(1, max_verify_attempts + 1):
                 self._check_budget()
@@ -641,7 +674,7 @@ class Agent(_AgentBase):
         _max_result = max_tool_result if max_tool_result is not None else self.max_tool_result
         system = self._compose_system(prompt)
         registry = _tools_by_name(tools)
-        history: list[Message] = list(_initial_messages(prompt))
+        history: list[Message] = list(_initial_messages(self._drain_inbox(prompt)))
         self.node.state = NodeState.WORKING
         has_verify = self._has_verify_rules()
         verify_attempt = 1
@@ -739,7 +772,7 @@ class AsyncAgent(_AgentBase):
         system = self._compose_system(prompt)
         self.node.state = NodeState.WORKING
         has_verify = self._has_verify_rules()
-        attempt_prompt: Prompt = prompt
+        attempt_prompt: Prompt = self._drain_inbox(prompt)
         try:
             for attempt in range(1, max_verify_attempts + 1):
                 self._check_budget()
@@ -788,7 +821,7 @@ class AsyncAgent(_AgentBase):
         _max_result = max_tool_result if max_tool_result is not None else self.max_tool_result
         system = self._compose_system(prompt)
         registry = _tools_by_name(tools)
-        history: list[Message] = list(_initial_messages(prompt))
+        history: list[Message] = list(_initial_messages(self._drain_inbox(prompt)))
         self.node.state = NodeState.WORKING
         has_verify = self._has_verify_rules()
         verify_attempt = 1
