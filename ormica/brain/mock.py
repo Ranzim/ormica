@@ -49,9 +49,14 @@ class MockBrain:
         self,
         replies: Optional[Iterable[Reply]] = None,
         *,
+        reply: Optional[Reply] = None,
         reply_fn: Optional[Callable[[list[Message]], Reply]] = None,
         model: str = "mock",
     ) -> None:
+        if reply is not None:
+            if replies is not None:
+                raise ValueError("Provide either reply or replies, not both")
+            replies = [reply]
         if replies is None and reply_fn is None:
             raise ValueError("Provide either replies or reply_fn")
         if replies is not None and reply_fn is not None:
@@ -106,9 +111,14 @@ class AsyncMockBrain:
         self,
         replies: Optional[Iterable[Reply]] = None,
         *,
+        reply: Optional[Reply] = None,
         reply_fn: Optional[Callable[[list[Message]], Reply]] = None,
         model: str = "mock",
     ) -> None:
+        if reply is not None:
+            if replies is not None:
+                raise ValueError("Provide either reply or replies, not both")
+            replies = [reply]
         if replies is None and reply_fn is None:
             raise ValueError("Provide either replies or reply_fn")
         if replies is not None and reply_fn is not None:
