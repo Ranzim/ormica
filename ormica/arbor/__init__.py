@@ -10,7 +10,7 @@ Biological metaphor: a tree growing branches toward light.
 """
 
 from .branch import Branch
-from .exceptions import ArborError, MaxDepthExceeded, NodeNotFound, SpawnDenied
+from .exceptions import ArborError, DuplicateName, MaxDepthExceeded, NodeNotFound, SpawnDenied
 from .node import Node, NodeState
 from .policy import AllowAllPolicy, SpawnPolicy
 from .tree import Tree
@@ -19,6 +19,7 @@ __all__ = [
     "AllowAllPolicy",
     "ArborError",
     "Branch",
+    "DuplicateName",
     "MaxDepthExceeded",
     "Node",
     "NodeNotFound",

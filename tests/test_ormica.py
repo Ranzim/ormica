@@ -2,7 +2,7 @@
 import pytest
 
 from ormica import Ormica
-from ormica.arbor import Node, NodeNotFound, SpawnDenied
+from ormica.arbor import DuplicateName, Node, NodeNotFound, SpawnDenied
 from ormica.canopy import Canopy, DenyApprover, RiskLevel, RoleRisk
 from ormica.mycelium import Mycelium
 
@@ -43,14 +43,38 @@ def test_find_returns_first_match_and_raises_for_missing():
         org.find("ghost")
 
 
-def test_find_all_returns_every_match():
+def test_find_all_returns_matching_nodes():
     org = Ormica("Acme")
-    org.spawn("scout")
-    a = org.spawn("ops")
-    org.spawn("scout", under=a)
+    scout = org.spawn("scout")
+    org.spawn("ops")
 
     matches = org.find_all("scout")
-    assert len(matches) == 2
+    assert matches == [scout]
+    assert org.find_all("ghost") == []
+
+
+def test_duplicate_name_raises():
+    org = Ormica("Acme")
+    org.spawn("sales")
+    with pytest.raises(DuplicateName):
+        org.spawn("sales")
+
+
+def test_duplicate_name_blocked_across_subtrees():
+    org = Ormica("Acme")
+    sales = org.spawn("sales")
+    org.spawn("analyst", under=sales)
+    marketing = org.spawn("marketing")
+    with pytest.raises(DuplicateName):
+        org.spawn("analyst", under=marketing)  # same name, different parent — still blocked
+
+
+def test_name_reuse_allowed_after_prune():
+    org = Ormica("Acme")
+    sales = org.spawn("sales")
+    org.prune(sales)
+    reborn = org.spawn("sales")  # name is free again after pruning
+    assert reborn.name == "sales"
 
 
 def test_prune_accepts_node_or_name():

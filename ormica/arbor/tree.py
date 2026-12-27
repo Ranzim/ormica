@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Callable, Iterator, Optional
 
 from .branch import Branch
-from .exceptions import ArborError, MaxDepthExceeded, NodeNotFound, SpawnDenied
+from .exceptions import ArborError, DuplicateName, MaxDepthExceeded, NodeNotFound, SpawnDenied
 from .node import Node, NodeState
 from .policy import AllowAllPolicy, SpawnPolicy
 
@@ -51,6 +51,11 @@ class Tree:
         if parent.depth + 1 > self.max_depth:
             raise MaxDepthExceeded(
                 f"spawning under {parent.name!r} would exceed max_depth={self.max_depth}"
+            )
+        if any(n.name == name for n in self._index.values()):
+            raise DuplicateName(
+                f"a node named {name!r} already exists — names must be unique "
+                f"so org.find() and task routing resolve to exactly one agent"
             )
         if not self.policy.allow(parent, name, role=role, task=task):
             raise SpawnDenied(f"policy denied spawn of {name!r} under {parent.name!r}")
