@@ -522,12 +522,15 @@ class Ormica:
         tasks that exhaust their retries land in :attr:`dead_letter`.
         """
         import inspect
+        from ormica.brain import Router
 
         think_fn = getattr(brain, "think", None)
         if think_fn is not None and inspect.iscoroutinefunction(think_fn):
             raise TypeError(
                 f"{type(brain).__name__} is an async brain — use org.arun() instead of org.run()"
             )
+        if isinstance(brain, Router):
+            brain.warn_unmatched(self.tree)
         from ormica.runtime import TaskRunner
 
         runner = TaskRunner(
@@ -596,12 +599,15 @@ class Ormica:
         for self-repair (each retry pass stays concurrent).
         """
         import inspect
+        from ormica.brain import Router
 
         think_fn = getattr(brain, "think", None)
         if think_fn is not None and not inspect.iscoroutinefunction(think_fn):
             raise TypeError(
                 f"{type(brain).__name__} is a sync brain — use org.run() instead of org.arun()"
             )
+        if isinstance(brain, Router):
+            brain.warn_unmatched(self.tree)
         from ormica.runtime import AsyncTaskRunner
 
         runner = AsyncTaskRunner(
@@ -682,12 +688,15 @@ class Ormica:
         wire the plan's dependencies onto the tasks.
         """
         import inspect
+        from ormica.brain import Router
 
         think_fn = getattr(brain, "think", None)
         if think_fn is not None and not inspect.iscoroutinefunction(think_fn):
             raise TypeError(
                 f"{type(brain).__name__} is a sync brain — use org.run() instead of org.arun_dag()"
             )
+        if isinstance(brain, Router):
+            brain.warn_unmatched(self.tree)
         from ormica.runtime import AsyncDagRunner
 
         runner = AsyncDagRunner(
